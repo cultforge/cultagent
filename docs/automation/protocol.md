@@ -79,7 +79,7 @@ this page mirrors them. Plan reference: §4.1–4.2.
    "player":{"uuid":"…","name":"Steve","gm":"survival","op":0},"dim":"minecraft:overworld",
    "data":{"item":"minecraft:cobblestone","count":12,"source":"world"}}, …]}
 {"t":"ack","seq":1046}        // agent -> mod, sent only after the SQLite commit
-{"t":"gap","from":2001,"to":2140,"reason":"queue_full|outbox_cap"}
+{"t":"gap","from":2001,"to":2140,"reason":"queue_full|outbox_cap|outbox_lost"}
 ```
 
 * `items[i].seq == from + i`, `to == from + len(items) - 1`. A frame whose `from` is greater than
@@ -87,6 +87,8 @@ this page mirrors them. Plan reference: §4.1–4.2.
   resends from there. Already-acknowledged seqs are ignored (replay is safe).
 * A `gap` frame consumes the seq range `[from, to]` (those seqs will never be sent). CultAgent
   records the gap and advances its cursor.
+  `outbox_lost`: after a restart the mod no longer holds seqs the agent has not acknowledged (outbox
+  file lost or truncated); the gap covers them.
 * `player.gm` is the game mode (`survival|creative|adventure|spectator`), `player.op` the
   permission level 0–4, both optional.
 
@@ -145,7 +147,9 @@ Items dropped by players (`ItemTossEvent`) and reward overflow drops carry the p
 
 Failure codes: `player_offline` (deferred), `inventory_full` (deferred or failed per `on_full`),
 `unknown_item`, `bad_params`, `command_denied`, `command_failed`, `unknown_kind`,
-`unsafe_destination`, `internal`.
+`unsafe_destination`, `insufficient_items` (`remove_items`), `server_not_ready` (retryable: the
+server is still starting or already stopping), `internal` (`detail.reason`:
+`not_on_server_thread` | `chunk_not_loaded` | …).
 
 ## Queries and catalogs
 
@@ -157,6 +161,8 @@ Failure codes: `player_offline` (deferred), `inventory_full` (deferred or failed
 {"t":"server_stopping"}                     // mod -> agent
 ```
 
+A failed query answers `{"t":"query_result","id":…,"ok":false,"data":{"error":"<reason>"}}`.
+`online_players` params `{}` -> data `{"players":[{"uuid":…,"name":…,"gm":…,"dim":…}]}`.
 `marker_check` params `{"player":uuid,"keys":[…]}` -> data `{"present":[…],"missing":[…]}`.
 `player_snapshot` params `{"player":uuid}` -> data with `inventory`, `ender_chest`, `armor`,
 `offhand` (`[{"item":id,"count":n}]`), `stats` (`{"mined":{id:n},"picked_up":{…},"crafted":{…},

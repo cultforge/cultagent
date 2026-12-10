@@ -110,7 +110,8 @@ async def automation_configure(ctx: CommandContext) -> dict[str, Any]:
     if record is None:
         raise KeyError(f"unknown server: {sid}")
     prefs = server_prefs(record.metadata).model_dump()
-    for key in ("enabled", "planner", "guild_missions", "guild_source", "allow_cloud_commands"):
+    # guild_source / allow_cloud_commands are owner policy: automation.missions.policy only.
+    for key in ("enabled", "planner", "guild_missions"):
         if key in ctx.params:
             prefs[key] = ctx.params[key]
     validated = ServerAutomationPrefs.model_validate(prefs)

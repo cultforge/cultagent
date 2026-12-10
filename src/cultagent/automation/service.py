@@ -19,6 +19,9 @@ from cultagent.automation.bridge.endpoint import (
 )
 from cultagent.automation.bridge.listener import BridgeListener
 from cultagent.automation.config import AutomationSection, eligibility, server_prefs
+from cultagent.automation.missions.guild import CAPABILITIES as GUILD_CAPABILITIES
+from cultagent.automation.missions.guild import GuildMissionSync
+from cultagent.automation.missions.service import MissionService
 from cultagent.automation.runtime import ServerAutomation
 
 if TYPE_CHECKING:
@@ -39,6 +42,7 @@ class AutomationService:
         servers: Any,
         audit: Any = None,
         jar_dir: Path | None = None,
+        app: Any = None,
     ) -> None:
         self.settings = settings
         self.root = Path(data_dir) / "automation"
@@ -56,8 +60,9 @@ class AutomationService:
             pid_for=self._pid_for,
             audit=self._audit,
         )
-        self.missions: Any = None  # MissionService, attached in start()
-        self.planner: Any = None  # PlannerService, attached in start()
+        self.app = app
+        self.guild: GuildMissionSync | None = None
+        self._guild_task: asyncio.Task[None] | None = None
         self._unsubscribe: Any = None
         self._started = False
 
@@ -90,7 +95,16 @@ class AutomationService:
         await self.listener.start()
         self.servers.launch_env_providers.append(self.launch_env)
         self._unsubscribe = self.servers.subscribe(self.on_lifecycle)
-        self._attach_extensions()
+        self.guild = GuildMissionSync(
+            self.settings,
+            state_file=self.root / "guild_missions.json",
+            runtimes=self.runtimes,
+            servers=self.servers,
+            app=self.app,
+            audit=self._audit,
+        )
+        if self.app is not None:
+            self._guild_task = asyncio.create_task(self._guild_loop(), name="guild-missions")
         for record in await self.servers.list_servers():
             ok, _reason = eligibility(record)
             if ok:
@@ -100,8 +114,43 @@ class AutomationService:
                 if not self.servers.is_process_running(record.server_id):
                     await self._write_endpoint(record.server_id)
 
-    def _attach_extensions(self) -> None:
-        """Missions and planner (Phases 5–6) hook into every runtime."""
+    async def _attach_extensions(self, runtime: ServerAutomation) -> None:
+        """Missions and the planner (Phases 5-6) hook into every runtime."""
+        record = await self.servers.get(runtime.server_id)
+        runtime.prefs = server_prefs(getattr(record, "metadata", None))
+        missions = MissionService(runtime, self.settings.missions)
+        try:
+            from cultagent.automation.planner.service import PlannerService
+
+            runtime.planner = PlannerService(
+                runtime,
+                self.settings.planner,
+                offer=missions.offer_planner_mission,
+                active_count=missions.open_count,
+            )
+        except Exception:
+            logger.exception("planner unavailable for %s", runtime.server_id)
+            runtime.planner = None
+        await missions.start()
+        if runtime.planner is not None:
+            try:
+                await runtime.planner.start()
+            except Exception:
+                logger.exception("planner failed to start for %s", runtime.server_id)
+
+    async def _guild_loop(self) -> None:
+        while True:
+            try:
+                if self.guild is not None:
+                    await self.guild.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # never let the sync loop die
+                logger.exception("guild mission sync failed")
+            await asyncio.sleep(60)
+
+    def capabilities(self) -> list[str]:
+        return list(GUILD_CAPABILITIES) if self.settings.enabled else []
 
     async def stop(self) -> None:
         if self._unsubscribe:
@@ -112,8 +161,10 @@ class AutomationService:
         for task in self._grace_tasks.values():
             task.cancel()
         self._grace_tasks.clear()
-        if self.planner is not None:
-            await self.planner.stop()
+        if self._guild_task is not None:
+            self._guild_task.cancel()
+            await asyncio.gather(self._guild_task, return_exceptions=True)
+            self._guild_task = None
         for runtime in list(self.runtimes.values()):
             await runtime.stop()
         self.runtimes.clear()
@@ -132,10 +183,7 @@ class AutomationService:
         )
         await runtime.start()
         self.runtimes[server_id] = runtime
-        if self.missions is not None:
-            self.missions.attach_runtime(runtime)
-        if self.planner is not None:
-            self.planner.attach_runtime(runtime)
+        await self._attach_extensions(runtime)
         return runtime
 
     async def _write_endpoint(self, server_id: str) -> Path:
@@ -215,8 +263,10 @@ class AutomationService:
             await self.remove_server(event.server_id, delete=bool(event.data.get("delete_files")))
         elif event.kind == "updated":
             record = await self.servers.get(event.server_id)
-            if record is not None and not eligibility(record)[0] and runtime is not None:
-                runtime.bridge_state = "disabled"
+            if record is not None and runtime is not None:
+                runtime.prefs = server_prefs(record.metadata)
+                if not eligibility(record)[0]:
+                    runtime.bridge_state = "disabled"
 
     async def remove_server(self, server_id: str, *, delete: bool) -> dict[str, Any]:
         runtime = self.runtimes.pop(server_id, None)
@@ -273,8 +323,13 @@ class AutomationService:
             base["state"] = runtime.bridge_state
         else:
             base.setdefault("state", "disabled" if not ok else "idle")
-        if self.planner is not None:
-            base["planner"] = self.planner.status_brief(server_id)
+        if runtime is not None and runtime.planner is not None:
+            try:
+                base["planner"] = runtime.planner.status()
+            except Exception as exc:  # noqa: BLE001
+                base["planner"] = {"error": str(exc)[:200]}
+        if self.guild is not None:
+            base["guild_missions"] = self.guild.status()
         return base
 
     async def require_runtime(self, server_id: str) -> ServerAutomation:

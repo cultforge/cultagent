@@ -96,6 +96,28 @@ class ControlPlane:
         key = self._read_cache_key(action, resource_id, payload)
         self._read_cache[key] = (time.time(), result)
 
+    def _capabilities(self, identity: Any) -> list[Any]:
+        caps = list(identity.capabilities or [])
+        automation = getattr(self.app, "automation", None)
+        if automation is not None:
+            caps.extend(c for c in automation.capabilities() if c not in caps)
+        return caps
+
+    async def _apply_desired_missions(self, message: dict[str, Any]) -> dict[str, Any]:
+        """Guild missions desired state (poll item or WS message; proposed contract §5.2)."""
+        automation = getattr(self.app, "automation", None)
+        guild = getattr(automation, "guild", None)
+        if guild is None:
+            return {"skipped": "automation_off"}
+        try:
+            version = int(message.get("version", 0))
+        except (TypeError, ValueError):
+            return {"skipped": "bad_version"}
+        missions = message.get("missions") or []
+        if not isinstance(missions, list):
+            return {"skipped": "bad_missions"}
+        return await guild.apply_desired(version, missions)
+
     def _token(self) -> str | None:
         return self.store.load_credentials().token
 
@@ -132,7 +154,7 @@ class ControlPlane:
                     agent_version=identity.agent_version or None,
                     platform=identity.platform or None,
                     arch=identity.architecture or None,
-                    capabilities=identity.capabilities,
+                    capabilities=self._capabilities(identity),
                 )
                 identity.status = AgentStatus.ONLINE
                 identity.touch()
@@ -167,6 +189,9 @@ class ControlPlane:
             if desired:
                 await self._sync_workloads(token, desired)
                 summary["workloads"] = len(desired)
+            missions = data.get("desired_missions")
+            if isinstance(missions, dict):
+                summary["missions"] = await self._apply_desired_missions(missions)
         except CloudError as exc:
             self._note_cloud_error(exc)
             logger.warning("Poll failed: %s", exc)

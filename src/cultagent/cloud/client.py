@@ -676,6 +676,28 @@ class CultForgeClient:
             ),
         )
 
+    async def get_guild_missions(
+        self, agent_token: str, *, since_version: int | None = None
+    ) -> dict[str, Any]:
+        """GET /v1/agent/guild/missions — desired guild missions (proposed contract, §5.2)."""
+        return await self._request(
+            "GET",
+            "/v1/agent/guild/missions",
+            agent_token=agent_token,
+            params={"since_version": since_version},
+        )
+
+    async def post_guild_mission_progress(
+        self, agent_token: str, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """POST /v1/agent/guild/missions/progress — idempotent by batch_id (proposed)."""
+        return await self._request(
+            "POST",
+            "/v1/agent/guild/missions/progress",
+            agent_token=agent_token,
+            json_body=body,
+        )
+
     async def get_agent_commands_schema(
         self, agent_token: str
     ) -> dict[str, Any]:

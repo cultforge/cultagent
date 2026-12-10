@@ -134,3 +134,38 @@ async def test_status_never_contains_tokens(agent) -> None:
     svc._tokens[SID] = "cbt_supersecret"
     out = await run(agent, "u_owner", "automation.status")
     assert "cbt_supersecret" not in json.dumps(out)
+
+
+def _local_mission(**over) -> dict:
+    doc = {
+        "mission_id": "local:wood",
+        "title": "Lumberjack",
+        "objectives": [{"event": "item_collected", "match": {"item": "minecraft:oak_log"}, "count": 16}],
+        "rewards": [{"add_xp": {"levels": 2}}],
+    }
+    doc.update(over)
+    return doc
+
+
+async def test_missions_permissions_and_source_rules(agent) -> None:
+    assert _forbidden(await run(agent, "u_mod", "automation.missions.upsert", mission=_local_mission()))
+    out = await run(agent, "u_admin", "automation.missions.upsert", mission=_local_mission())
+    assert out["ok"], out
+    listed = await run(agent, CHLOE_BOT_USER_ID, "automation.missions.list")
+    assert listed["ok"] and listed["data"]["missions"][0]["mission_id"] == "local:wood"
+    guild = _local_mission(mission_id="guild:g:x", source="guild", guild_id="g")
+    out = await run(agent, "u_admin", "automation.missions.upsert", mission=guild)
+    assert out["ok"] is False and "only local missions" in str(out["error"])
+    cmd = _local_mission(rewards=[{"run_command": {"command": "give {player} minecraft:diamond"}}])
+    out = await run(agent, "u_owner", "automation.missions.upsert", mission=cmd)
+    assert out["ok"] is False
+    # Owner-only, HIGH_RISK policy change.
+    out = await run(agent, "u_owner", "automation.missions.policy", guild_source="auto")
+    assert out["ok"] is False and out["data"].get("needs_confirm")
+    out = await run(
+        agent, "u_owner", "automation.missions.policy", guild_source="auto", confirm=True
+    )
+    assert out["ok"] and out["data"]["prefs"]["guild_source"] == "auto"
+    # automation.configure (admin) can no longer change the guild trust policy.
+    out = await run(agent, "u_admin", "automation.configure", guild_source="off")
+    assert out["data"]["prefs"]["guild_source"] == "auto"

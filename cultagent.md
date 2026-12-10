@@ -1450,3 +1450,24 @@ CultForge is the **cloud control/identity ecosystem**.
 Chloe is the **optional intelligent sidecar**.
 
 Crafty is the **foundation being overhauled**, not the final product identity.
+
+# 38. Player Automation and Missions (implemented, Forge 1.20.1)
+
+CultAgent reacts to player activity on Forge 1.20.1 servers through **CultBridge**, a
+server-side mod it installs and verifies itself (`automation/bridge_assets/`). The mod connects
+to a loopback WebSocket listener with a per-launch token; CultAgent keeps one SQLite database per
+server (`<data_dir>/automation/<server_id>/automation.db`).
+
+* **Rules** (`automation.rules.*`): trigger + conditions + actions, revisioned, validated
+  against the server's item catalog. Rewards are executions with deterministic ids, applied by
+  the mod with idempotency markers in the player file: exactly once across crashes of either
+  side.
+* **Missions** (`automation.missions.*`, `/missions` in game): local, guild (cloud, gated on
+  the primary binding and local approval policy) and planner missions.
+* **Mission Planner** (`automation.planner.*`, `automation.economy.*`): local, pure-Python
+  valuation + effort model + contextual bandit with hard guardrails and a CPU budget.
+* Same RBAC, audit and dispatch path as every other command; nothing is on unless the owner
+  enables it per server.
+
+Details: `docs/automation/` (architecture, rules, missions, planner, security, operations,
+troubleshooting, protocol).

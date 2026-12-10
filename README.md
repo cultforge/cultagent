@@ -40,6 +40,13 @@ with `--secret-path` / `-l` / `--socket-path`. Panel `/panel/network`. See
 **Cloud** — login/poll receive remote commands; realtime auto-switches to
 WebSocket when `api…/manifest.json` advertises it.
 
+**Automation (Forge 1.20.1)** — the bundled server-side CultBridge mod streams player
+activity to CultAgent over a loopback WebSocket; rules ("collect 30 cobblestone → five stone
+tools") deliver rewards exactly once across crashes; missions (local, guild, and per-player
+from the local Mission Planner) build on the same engine. Off by default per server. See
+`docs/automation/README.md`. Guild missions use a proposed cloud contract and stay idle until
+the API advertises it.
+
 ## Quick start
 
 ```powershell
@@ -112,6 +119,7 @@ src/cultagent/
   files/              # file + backup managers
   rbac/               # visibility + local auth helpers
   audit/              # privileged operation trail
+  automation/         # Forge bridge, rules, executor, missions, planner
   service/            # systemd / launchd templates
 ```
 

@@ -12,6 +12,7 @@ import logging
 import os
 import shlex
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -101,8 +102,11 @@ def build_execution_command(
     return [java_bin, *jvm, "-jar", record.executable, "nogui"]
 
 
+ExitCallback = Callable[["ManagedProcess", "int | None", bool], None]
+
+
 class ManagedProcess:
-    def __init__(self, record: ServerRecord) -> None:
+    def __init__(self, record: ServerRecord, *, on_exit: ExitCallback | None = None) -> None:
         self.record = record
         self.console = ConsoleBuffer()
         self.process: asyncio.subprocess.Process | None = None
@@ -111,6 +115,8 @@ class ManagedProcess:
         self.exit_code: int | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self.intentional_stop = False
+        # Lifecycle hook (ServerManager.subscribe); called once per process exit.
+        self.on_exit = on_exit
 
     @property
     def pid(self) -> int | None:
@@ -134,7 +140,12 @@ class ManagedProcess:
             uptime_seconds=uptime,
         )
 
-    async def start(self, *, java_path: str | None = None) -> ServerStatus:
+    async def start(
+        self,
+        *,
+        java_path: str | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> ServerStatus:
         if self.is_running():
             raise RuntimeError("server already running")
 
@@ -166,6 +177,9 @@ class ManagedProcess:
         self.state = ServerState.STARTING
         self.exit_code = None
         self.intentional_stop = False
+        # launch_env_providers (e.g. the automation bridge endpoint path). When no provider
+        # contributes anything the child inherits the environment exactly as before.
+        env = {**os.environ, **extra_env} if extra_env else None
         try:
             self.process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -173,6 +187,7 @@ class ManagedProcess:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
+                env=env,
             )
         except Exception:
             self.state = ServerState.CRASHED
@@ -222,6 +237,11 @@ class ManagedProcess:
                 code,
                 self.state.value,
             )
+            if self.on_exit is not None:
+                try:
+                    self.on_exit(self, code, self.state != ServerState.CRASHED)
+                except Exception:  # never break the reader on a hook
+                    logger.exception("on_exit hook failed for %s", self.record.server_id)
 
     async def send_command(self, command: str) -> bool:
         if not self.is_running() or self.process is None or self.process.stdin is None:

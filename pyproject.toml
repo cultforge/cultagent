@@ -35,6 +35,11 @@ dev = [
     "pytest-asyncio>=0.23",
     "ruff>=0.4",
 ]
+planner-lab = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scikit-learn>=1.4",
+]
 release = [
     "nuitka>=2.4",
     "ordered-set>=4.1",

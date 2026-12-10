@@ -79,4 +79,7 @@ def build_default_registry() -> CommandRegistry:
     from cultagent.automation.missions import api as missions_api
 
     missions_api.register(registry)
+    from cultagent.automation.planner import api as planner_api
+
+    planner_api.register(registry)
     return registry

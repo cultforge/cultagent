@@ -18,19 +18,26 @@ if TYPE_CHECKING:
     from cultagent.automation.runtime import ServerAutomation
 
 CHUNK = 200
+#: CultBridge prunes markers older than 30 days and keeps at most 512 per player
+#: (`Markers.MAX_AGE_MS` / `MAX_ENTRIES`). A missing marker outside that horizon means
+#: "pruned", not "erased by a rollback", so reconcile never looks past it (with a margin).
+MARKER_HORIZON_S = 29 * 86400
+MARKER_MAX_KEYS = 500
 
 
-def completed_player_keys(conn: sqlite3.Connection, player_uuid: str) -> list[str]:
+def completed_player_keys(
+    conn: sqlite3.Connection, player_uuid: str, now: float | None = None
+) -> list[str]:
     marks = ",".join("?" * len(PLAYER_DURABLE_KINDS))
-    return [
-        row[0]
-        for row in conn.execute(
-            "SELECT a.action_key FROM execution_action a JOIN execution e "
-            "ON e.exec_id=a.exec_id WHERE e.player_uuid=? AND e.state='COMPLETED' "
-            f"AND a.state='DURABLE' AND a.kind IN ({marks}) ORDER BY a.action_key",
-            (player_uuid, *sorted(PLAYER_DURABLE_KINDS)),
-        )
-    ]
+    since = (now - MARKER_HORIZON_S) if now is not None else 0.0
+    rows = conn.execute(
+        "SELECT a.action_key FROM execution_action a JOIN execution e "
+        "ON e.exec_id=a.exec_id WHERE e.player_uuid=? AND e.state='COMPLETED' "
+        f"AND a.state='DURABLE' AND a.kind IN ({marks}) AND a.updated_at>=? "
+        "ORDER BY a.updated_at DESC LIMIT ?",
+        (player_uuid, *sorted(PLAYER_DURABLE_KINDS), since, MARKER_MAX_KEYS),
+    )
+    return sorted(row[0] for row in rows)
 
 
 def mark_redispatch(conn: sqlite3.Connection, keys: list[str], now: float) -> list[str]:
@@ -65,7 +72,7 @@ async def reconcile_markers(runtime: ServerAutomation) -> dict[str, Any]:
     checked = 0
     redispatched: list[str] = []
     for player_uuid in players:
-        keys = await runtime.store.read(completed_player_keys, player_uuid)
+        keys = await runtime.store.read(completed_player_keys, player_uuid, runtime.clock())
         for start in range(0, len(keys), CHUNK):
             chunk = keys[start : start + CHUNK]
             answer = await runtime.query("marker_check", {"player": player_uuid, "keys": chunk})

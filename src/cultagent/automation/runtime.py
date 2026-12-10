@@ -16,7 +16,7 @@ from typing import Any
 
 from cultagent.automation.bridge import protocol
 from cultagent.automation.bridge.session import BridgeSession
-from cultagent.automation.config import AutomationSection
+from cultagent.automation.config import AutomationSection, ServerAutomationPrefs
 from cultagent.automation.executor import Executor, Transition
 from cultagent.automation.ingest import Evaluator, IngestResult, ingest_events, on_hello, record_gap
 from cultagent.automation.rules import repo
@@ -80,6 +80,13 @@ class ServerAutomation:
         self.join_hooks: list[Callable[[str], Awaitable[None]]] = []
         self.command_hooks: list[Callable[[str, str, list[str]], Awaitable[None]]] = []
         self.transition_hooks: list[Callable[[Transition], Awaitable[None]]] = []
+        #: Post-commit signals from evaluators (e.g. mission resolved); not logged as alerts.
+        self.signal_hooks: list[Callable[[dict[str, Any]], Awaitable[None]]] = []
+        self._extra_by_owner: dict[str, set[str]] = {}
+        #: Extensions attached by AutomationService (Phases 5-6) and per-server preferences.
+        self.missions: Any = None
+        self.planner: Any = None
+        self.prefs = ServerAutomationPrefs()
 
     # --- lifecycle ---
 
@@ -91,6 +98,12 @@ class ServerAutomation:
             self._task = asyncio.create_task(self.executor.run(self._stop))
 
     async def stop(self) -> None:
+        for extension in (self.planner, self.missions):
+            if extension is not None:
+                try:
+                    await extension.stop()
+                except Exception:
+                    logger.exception("extension stop failed on %s", self.server_id)
         self._stop.set()
         self.executor.wake()
         if self._task is not None:
@@ -132,10 +145,13 @@ class ServerAutomation:
     def add_evaluator(self, evaluator: Evaluator) -> None:
         self._evaluators.append(evaluator)
 
-    async def set_extra_subscriptions(self, types: Sequence[str]) -> None:
-        """Event types wanted by missions/the planner on top of the rules' own."""
+    async def set_extra_subscriptions(
+        self, types: Sequence[str], *, owner: str = "default"
+    ) -> None:
+        """Event types wanted by missions/the planner on top of the rules' own (per owner)."""
         before = self.subscriptions()
-        self._extra_subscriptions = set(types)
+        self._extra_by_owner[owner] = set(types)
+        self._extra_subscriptions = set().union(*self._extra_by_owner.values())
         await self._push_config_if_changed(before)
 
     def subscriptions(self) -> list[str]:
@@ -224,7 +240,8 @@ class ServerAutomation:
                 if frame.ok:
                     fut.set_result(frame.data)
                 else:
-                    fut.set_exception(RuntimeError(frame.error or "query_failed"))
+                    reason = frame.error or str(frame.data.get("error") or "query_failed")
+                    fut.set_exception(RuntimeError(reason[:200]))
         elif isinstance(frame, protocol.CatalogChunk):
             await self._on_catalog_chunk(frame)
         elif isinstance(frame, protocol.Ping):
@@ -262,7 +279,11 @@ class ServerAutomation:
         await session.send(protocol.ack(result.ack_seq))
         self._fault("after_ack")
         for alert in result.alerts:
-            await self._alert(alert)
+            if alert.get("signal"):
+                for signal_hook in list(self.signal_hooks):
+                    await signal_hook(alert)
+            else:
+                await self._alert(alert)
         for player_uuid in result.joined:
             await self.executor.player_joined(player_uuid)
             for hook in list(self.join_hooks):
@@ -410,6 +431,7 @@ class ServerAutomation:
             },
             "counters": dict(self.counters),
             "rollback": self.rollback,
+            "missions": await self.missions.status() if self.missions is not None else None,
             **counts,
         }
 

@@ -121,6 +121,15 @@ MIGRATIONS: list[str] = [
         value REAL NOT NULL, source TEXT, created_at REAL);
     CREATE INDEX reward_issued_day ON reward_issued(day, player_uuid);
     """,
+    # v4 — mission assignment progress, notifications and reward tracking (Phase 5)
+    """
+    ALTER TABLE mission_assignment ADD COLUMN flags_json TEXT;
+    ALTER TABLE mission_assignment ADD COLUMN notified_json TEXT;
+    ALTER TABLE mission_assignment ADD COLUMN exec_id TEXT;
+    ALTER TABLE mission_assignment ADD COLUMN reward_status TEXT;
+    ALTER TABLE mission_assignment ADD COLUMN planner_notified INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX mission_assignment_open ON mission_assignment(state, expires_at);
+    """,
 ]
 
 SCHEMA_VERSION = len(MIGRATIONS)

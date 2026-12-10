@@ -201,6 +201,9 @@ class CloudRealtime:
             if token:
                 await self.control_plane._execute_command(token, msg)  # noqa: SLF001
             return
+        if mtype == "desired_missions":
+            await self.control_plane._apply_desired_missions(msg)  # noqa: SLF001
+            return
         if mtype in {"desired_workloads", "workloads"}:
             token = self.control_plane._token()  # noqa: SLF001
             desired = msg.get("desired_workloads") or msg.get("workloads") or []

@@ -73,6 +73,10 @@ class MissionSettings(BaseModel):
     guild_source: Literal["auto", "approve", "off"] = "approve"
     allow_cloud_commands: bool = False
     reward_over_cap: Literal["clamp", "approve", "reject"] = "approve"
+    #: Local value cap for one guild mission's rewards (planner valuation units; 1 = cobblestone).
+    reward_value_cap: float = Field(default=4096.0, ge=0)
+    #: Seconds between mission maintenance passes (expiry, offers, upstream reports).
+    tick_s: float = Field(default=30.0, ge=1)
 
 
 class PlannerSettings(BaseModel):

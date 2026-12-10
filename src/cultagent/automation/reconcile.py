@@ -58,7 +58,10 @@ def mark_redispatch(conn: sqlite3.Connection, keys: list[str], now: float) -> li
 
 async def reconcile_markers(runtime: ServerAutomation) -> dict[str, Any]:
     online = await runtime.query("online_players", {})
-    players = [str(p) for p in online.get("players") or []]
+    # The mod answers [{uuid,name,gm,dim}]; plain uuid strings are accepted too.
+    players = [
+        str(p.get("uuid") if isinstance(p, dict) else p) for p in online.get("players") or []
+    ]
     checked = 0
     redispatched: list[str] = []
     for player_uuid in players:

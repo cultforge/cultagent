@@ -242,7 +242,13 @@ class FakeBridge:
             present = [k for k in keys if p and k in p.markers]
             out["data"] = {"present": present, "missing": [k for k in keys if k not in present]}
         elif frame["kind"] == "online_players":
-            out["data"] = {"players": [p.uuid for p in self.players.values() if p.online]}
+            out["data"] = {
+                "players": [
+                    {"uuid": p.uuid, "name": p.name, "gm": p.gm, "dim": "minecraft:overworld"}
+                    for p in self.players.values()
+                    if p.online
+                ]
+            }
         elif frame["kind"] == "player_snapshot":
             p = self.players.get(params.get("player", ""))
             if p is None:

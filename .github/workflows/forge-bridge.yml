@@ -1,0 +1,64 @@
+name: forge-bridge
+
+# Builds the CultBridge Forge mod, runs its JUnit + GameTests, and checks that the jar bundled
+# in src/cultagent/automation/bridge_assets/ is byte-identical to a fresh reproducible build.
+# The Python suite runs afterwards (plan §8 Phase 1).
+on:
+  pull_request:
+    paths:
+      - "forge/cultbridge/**"
+      - "src/cultagent/automation/**"
+      - "tests/automation/**"
+      - ".github/workflows/forge-bridge.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  forge-bridge:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: forge/cultbridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('forge/cultbridge/**/*.gradle', 'forge/cultbridge/gradle/**') }}
+      - name: Build + JUnit
+        run: ./gradlew --no-daemon build
+      - name: GameTests (headless dedicated server)
+        run: ./gradlew --no-daemon runGameTestServer
+      - name: Bundled jar matches the build
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          manifest = json.loads(pathlib.Path(
+              "../../src/cultagent/automation/bridge_assets/manifest.json").read_text())
+          built = pathlib.Path("build/libs") / manifest["file"]
+          bundled = pathlib.Path("../../src/cultagent/automation/bridge_assets") / manifest["file"]
+          digest = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest(built) == manifest["sha256"], ("rebuild differs", digest(built))
+          assert digest(bundled) == manifest["sha256"], ("bundled jar differs", digest(bundled))
+          print("bridge jar OK", manifest["sha256"])
+          PY
+
+  python:
+    needs: forge-bridge
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+      - run: ruff check src/cultagent/automation tests/automation

@@ -1,0 +1,24 @@
+# IDE
+bin
+*.launch
+.settings
+.metadata
+.classpath
+.project
+out
+*.ipr
+*.iws
+*.iml
+.idea
+eclipse
+
+# Gradle / ForgeGradle outputs and caches
+build
+.gradle
+run
+run-data
+repo
+gradle/verification-metadata.dryrun.xml
+
+# The repository root ignores data/ (agent data); mod resources need theirs.
+!src/main/resources/data/

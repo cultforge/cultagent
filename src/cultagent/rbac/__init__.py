@@ -49,6 +49,7 @@ DEFAULT_FIELD_LEVELS: dict[str, Visibility] = {
     "jwt": Visibility.SECRET,
     "password": Visibility.SECRET,
     "rcon": Visibility.SECRET,
+    "bridge_token": Visibility.SECRET,
     "claim_url": Visibility.RESTRICTED,
 }
 
@@ -65,8 +66,25 @@ HIGH_RISK_COMMANDS = frozenset(
         "builds.provision",
         "playit.secret",
         "network.use",
+        # Automation (plan §4.10): destructive or privilege-sensitive operations.
+        "automation.rules.delete",
+        "automation.progress.reset",
+        "automation.executions.cancel",
+        "automation.executions.reconcile",
+        "automation.missions.policy",
+        "automation.economy.override",
     }
 )
+
+
+def conditional_high_risk(command: str, params: dict[str, Any] | None) -> bool:
+    """High-risk only for some payloads: rule upserts/toggles that carry ``run_command``."""
+    if command not in {"automation.rules.upsert", "automation.rules.toggle"}:
+        return False
+    import json
+
+    blob = json.dumps((params or {}).get("rule") or (params or {}).get("definition") or "")
+    return "run_command" in blob or bool((params or {}).get("uses_commands"))
 
 
 class VisibilityFilter:
@@ -97,7 +115,7 @@ class VisibilityFilter:
         for key, value in payload.items():
             level = levels.get(key, Visibility.INTERNAL)
             # Hard deny secrets by key name even if misclassified
-            if key.lower() in {"token", "agent_token", "secret", "jwt", "password", "authorization"}:
+            if key.lower() in {"token", "agent_token", "secret", "jwt", "password", "authorization", "bridge_token"}:
                 level = Visibility.SECRET
             if not self.allows(level):
                 continue
@@ -120,6 +138,7 @@ class VisibilityFilter:
                     "password",
                     "authorization",
                     "secret_key",
+                    "bridge_token",
                 }:
                     out[key] = "[redacted]"
                 else:
@@ -168,6 +187,41 @@ class LocalAuthorizer:
         for perm in ROLE_PERMISSIONS.get(role, ()):
             self.grant(actor_id, perm, resource_id)
 
+
+# Automation permission groups (plan §4.10 matrix). `automation.rules.commands` is a capability
+# (no command of its own): authoring rules with `run_command` also needs server.console.execute.
+_AUTOMATION_READ: tuple[str, ...] = (
+    "automation.status",
+    "automation.rules.list",
+    "automation.rules.get",
+    "automation.rules.validate",
+    "automation.rules.schema",
+    "automation.progress.read",
+    "automation.executions.list",
+    "automation.events.list",
+    "automation.missions.list",
+    "automation.planner.status",
+    "automation.economy.read",
+)
+_AUTOMATION_ADMIN: tuple[str, ...] = (
+    *_AUTOMATION_READ,
+    "automation.configure",
+    "automation.rules.upsert",
+    "automation.rules.toggle",
+    "automation.rules.delete",
+    "automation.rules.commands",
+    "automation.progress.reset",
+    "automation.executions.retry",
+    "automation.executions.cancel",
+    "automation.executions.reconcile",
+    "automation.missions.upsert",
+    "automation.missions.assign",
+    "automation.missions.withdraw",
+    "automation.missions.approve",
+    "automation.planner.configure",
+    "automation.planner.run",
+    "automation.economy.override",
+)
 
 # Local role templates (mirrors CultForge concepts; cloud remains source of truth).
 ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
@@ -219,6 +273,7 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "playit.logs",
         "config.profile.list",
         "config.profile.apply",
+        *_AUTOMATION_ADMIN,
     ),
     "moderator": (
         "server.list",
@@ -236,6 +291,8 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "network.status",
         "builds.list",
         "builds.manifest",
+        *_AUTOMATION_READ,
+        "automation.executions.retry",
     ),
     "player": (
         "server.list",
@@ -256,5 +313,6 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "server.mods.versions",
         "network.status",
         "config.profile.list",
+        *_AUTOMATION_READ,
     ),
 }

@@ -26,7 +26,7 @@ dependencies = [
     "tqdm>=4.66",
     "yaspin>=3.0",
     "questionary>=2.0",
-    "websockets>=12.0",
+    "websockets>=13.1",  # websockets.asyncio (bridge listener)
 ]
 
 [project.optional-dependencies]
@@ -53,6 +53,8 @@ cultagent = [
     "web/static/img/*",
     "web/static/spa/*",
     "web/static/spa/assets/*",
+    "automation/bridge_assets/*.jar",
+    "automation/bridge_assets/manifest.json",
 ]
 
 [tool.pytest.ini_options]

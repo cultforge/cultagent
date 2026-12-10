@@ -22,6 +22,8 @@ class CommandContext:
     resource_id: str | None = None
     # Injected by the app at runtime.
     app: Any = None
+    # True when the caller came through the sidecar path (local RBAC enforced).
+    enforce_local: bool = False
 
 
 @dataclass
@@ -71,4 +73,7 @@ def build_default_registry() -> CommandRegistry:
 
     registry = CommandRegistry()
     handlers.register_all(registry)
+    from cultagent.automation import api as automation_api
+
+    automation_api.register(registry)
     return registry

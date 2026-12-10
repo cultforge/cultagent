@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from cultagent.automation.config import AutomationSection
 from cultagent.constants import (
     DEFAULT_API_BASE,
     DEFAULT_AUTH_BASE,
@@ -83,6 +84,7 @@ class AgentConfig(BaseModel):
     network: NetworkSection = Field(default_factory=NetworkSection)
     content: ContentSection = Field(default_factory=ContentSection)
     logging: LoggingSection = Field(default_factory=LoggingSection)
+    automation: AutomationSection = Field(default_factory=AutomationSection)
 
 
 class EnvOverrides(BaseSettings):

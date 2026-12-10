@@ -24,7 +24,12 @@ from cultagent.identity import AgentStatus, IdentityStore
 from cultagent.logging_setup import setup_logging
 from cultagent.metrics import MetricsCollector
 from cultagent.network import NetworkManager
-from cultagent.rbac import HIGH_RISK_COMMANDS, LocalAuthorizer, VisibilityFilter
+from cultagent.rbac import (
+    HIGH_RISK_COMMANDS,
+    LocalAuthorizer,
+    VisibilityFilter,
+    conditional_high_risk,
+)
 from cultagent.config import ProfileStore
 from cultagent.builds import BuildsOrchestrator
 from cultagent.cloud.bindings import BindingCache
@@ -79,6 +84,14 @@ class CultAgentApp:
         self.sidecars = SidecarStore(self.paths.root / "sidecars")
         ensure_chloe_grants(self.authorizer)
         self.commands: CommandRegistry = build_default_registry()
+        from cultagent.automation.service import AutomationService
+
+        self.automation = AutomationService(
+            self.config.automation,
+            self.paths.root,
+            servers=self.servers,
+            audit=self.audit,
+        )
 
         self._running = False
         self._tasks: list[asyncio.Task[Any]] = []
@@ -152,7 +165,7 @@ class CultAgentApp:
                     "error": f"forbidden: {exc}",
                 }
             if (
-                command in HIGH_RISK_COMMANDS
+                (command in HIGH_RISK_COMMANDS or conditional_high_risk(command, params))
                 and not params.get("confirm")
                 and not params.get("dry_run")
             ):
@@ -168,6 +181,7 @@ class CultAgentApp:
             actor_id=actor_id,
             resource_id=resource_id,
             app=self,
+            enforce_local=enforce_local,
         )
         result = await self.commands.dispatch(ctx)
         out = result.to_dict()
@@ -197,6 +211,7 @@ class CultAgentApp:
             self._tasks.append(asyncio.create_task(self.realtime.run()))
             self._tasks.append(asyncio.create_task(self._live_share_loop()))
 
+        await self._start_automation()
         self._tasks.append(asyncio.create_task(self._run_local_api()))
         self._tasks.append(asyncio.create_task(self._crash_watch_loop()))
         self._tasks.append(asyncio.create_task(self._auto_start_servers()))
@@ -207,6 +222,12 @@ class CultAgentApp:
             identity.node_id,
             identity.status.value,
         )
+
+    async def _start_automation(self) -> None:
+        try:
+            await self.automation.start()
+        except Exception:  # automation must never block the agent
+            logger.exception("Automation failed to start")
 
     async def _maybe_start_playit(self) -> None:
         try:
@@ -383,6 +404,10 @@ class CultAgentApp:
             await self.servers.stop_all()
         except Exception:  # noqa: BLE001
             logger.exception("Error stopping servers")
+        try:
+            await self.automation.stop()
+        except Exception:  # noqa: BLE001
+            logger.exception("Error stopping automation")
         for task in self._tasks:
             task.cancel()
         if self._tasks:

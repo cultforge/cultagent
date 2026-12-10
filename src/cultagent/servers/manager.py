@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import json
 import logging
 import shutil
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +23,27 @@ from cultagent.servers.models import ServerRecord, ServerState, ServerStatus
 from cultagent.servers.process import ManagedProcess
 
 logger = logging.getLogger("cultagent.servers")
+
+
+@dataclass(frozen=True)
+class LifecycleEvent:
+    """``kind``: started | exited | removed | updated | content_changed."""
+
+    kind: str
+    server_id: str
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+LifecycleCallback = Callable[[LifecycleEvent], Any]
+LaunchEnvProvider = Callable[[ServerRecord], Awaitable[dict[str, str] | None]]
+
+
+def _log_task_failure(task: asyncio.Future[Any]) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("lifecycle subscriber task failed", exc_info=exc)
 
 
 class ServerManager:
@@ -39,6 +64,60 @@ class ServerManager:
         self.catalog_path = catalog_path or (servers_dir / "catalog.json")
         self.default_java_path = default_java_path
         self._processes: dict[str, ManagedProcess] = {}
+        self._subscribers: list[LifecycleCallback] = []
+        # Async callables contributing extra environment variables to a server launch
+        # (plan §2.2 #1). Empty list => the child inherits the environment unchanged.
+        self.launch_env_providers: list[LaunchEnvProvider] = []
+
+    # --- lifecycle pub/sub (plan P0.3) ---
+
+    def subscribe(self, callback: LifecycleCallback) -> Callable[[], None]:
+        """Register ``callback(LifecycleEvent)``; returns an unsubscribe function.
+
+        Callbacks may be plain functions or coroutine functions. They run on the event loop;
+        exceptions are logged and never propagate into lifecycle operations.
+        """
+        self._subscribers.append(callback)
+
+        def _unsubscribe() -> None:
+            if callback in self._subscribers:
+                self._subscribers.remove(callback)
+
+        return _unsubscribe
+
+    def emit(self, kind: str, server_id: str, **data: Any) -> None:
+        event = LifecycleEvent(kind=kind, server_id=server_id, data=dict(data))
+        for callback in list(self._subscribers):
+            try:
+                result = callback(event)
+                if inspect.isawaitable(result):
+                    task = asyncio.ensure_future(result)
+                    task.add_done_callback(_log_task_failure)
+            except Exception:  # subscriber boundary
+                logger.exception("lifecycle subscriber failed for %s %s", kind, server_id)
+
+    def _on_process_exit(self, proc: ManagedProcess, code: int | None, intentional: bool) -> None:
+        self.emit(
+            "exited",
+            proc.record.server_id,
+            reason="intentional" if intentional else "crash",
+            exit_code=code,
+        )
+
+    def _new_proc(self, record: ServerRecord) -> ManagedProcess:
+        return ManagedProcess(record, on_exit=self._on_process_exit)
+
+    async def _launch_env(self, record: ServerRecord) -> dict[str, str]:
+        extra: dict[str, str] = {}
+        for provider in list(self.launch_env_providers):
+            try:
+                contributed = await provider(record)
+            except Exception:  # a provider must never block a start
+                logger.exception("launch env provider failed for %s", record.server_id)
+                continue
+            if contributed:
+                extra.update({str(k): str(v) for k, v in contributed.items()})
+        return extra
 
     def ensure(self) -> None:
         self.servers_dir.mkdir(parents=True, exist_ok=True)
@@ -73,7 +152,7 @@ class ServerManager:
     def _proc(self, record: ServerRecord) -> ManagedProcess:
         existing = self._processes.get(record.server_id)
         if existing is None:
-            self._processes[record.server_id] = ManagedProcess(record)
+            self._processes[record.server_id] = self._new_proc(record)
             return self._processes[record.server_id]
         # Never replace a live supervisor — binding/metadata sync used to
         # construct a fresh ManagedProcess and orphan the Java PID (UI=Stopped
@@ -152,7 +231,7 @@ class ServerManager:
             # Forge/NeoForge mutate execution_command on the record.
         servers.append(record)
         self._write_catalog(servers)
-        self._processes[server_id] = ManagedProcess(record)
+        self._processes[server_id] = self._new_proc(record)
         logger.info("Created server %s (%s)", name, server_id)
         return record
 
@@ -162,7 +241,8 @@ class ServerManager:
         if existing is not None:
             existing.record = record
         else:
-            self._processes[record.server_id] = ManagedProcess(record)
+            self._processes[record.server_id] = self._new_proc(record)
+        self.emit("updated", record.server_id)
         return record
 
     async def remove(
@@ -212,6 +292,7 @@ class ServerManager:
             files_deleted,
             stopped,
         )
+        self.emit("removed", server_id, delete_files=bool(delete_files))
         return {
             "ok": True,
             "removed": True,
@@ -260,7 +341,8 @@ class ServerManager:
         if existing is not None:
             existing.record = record
         else:
-            self._processes[server_id] = ManagedProcess(record)
+            self._processes[server_id] = self._new_proc(record)
+        self.emit("updated", server_id, loader=loader, minecraft_version=mc_version)
         return {
             "server_id": server_id,
             "jar": str(path),
@@ -294,7 +376,13 @@ class ServerManager:
             )
 
         proc = self._proc(record)
-        status = await proc.start(java_path=self.default_java_path or None)
+        extra_env = await self._launch_env(record) if self.launch_env_providers else None
+        status = await proc.start(
+            java_path=self.default_java_path or None,
+            extra_env=extra_env or None,
+        )
+        if status.state == ServerState.RUNNING:
+            self.emit("started", server_id, pid=status.pid)
         return {
             "server_id": server_id,
             "state": status.state.value,
@@ -322,6 +410,11 @@ class ServerManager:
     def is_process_running(self, server_id: str) -> bool:
         proc = self._processes.get(server_id)
         return bool(proc is not None and proc.is_running())
+
+    def process_pid(self, server_id: str) -> int | None:
+        """PID of the managed Java process, if CultAgent started it and it is alive."""
+        proc = self._processes.get(server_id)
+        return proc.pid if proc is not None else None
 
     async def console_read(self, server_id: str, *, limit: int = 200, after_seq: int = 0) -> dict[str, Any]:
         record = await self.get(server_id)

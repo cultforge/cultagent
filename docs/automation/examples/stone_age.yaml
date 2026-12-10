@@ -1,0 +1,36 @@
+# Stone Age: collect 30 cobblestone (cumulative, across sessions and restarts) and receive
+# all five stone tools exactly once. Loaded through the API — nothing is hard-coded:
+#   cf-agent command automation.rules.upsert --server <id> --rule-file stone_age.yaml
+#   POST /v1/servers/<id>/automation/rules  {"rule": <this document>}
+schema: cultagent.automation/v1
+id: stone_age
+name: Stone Age Reward
+enabled: true
+trigger:
+  event: item_collected
+  match: { item: "minecraft:cobblestone" }
+progress:
+  measure: count             # sum of quantities picked up
+  baseline: rule_start       # only pickups after the rule was created count
+when:
+  all:
+    - progress: { gte: 30 }
+    - player: { gamemode: [survival, adventure] }   # creative players excluded
+repeat:
+  mode: once
+actions:
+  - give_items:
+      atomic: true            # all five tools or nothing
+      on_full: defer          # inventory full -> retried automatically when space frees up
+      items:
+        - { item: "minecraft:stone_pickaxe", count: 1 }
+        - { item: "minecraft:stone_axe",     count: 1 }
+        - { item: "minecraft:stone_sword",   count: 1 }
+        - { item: "minecraft:stone_shovel",  count: 1 }
+        - { item: "minecraft:stone_hoe",     count: 1 }
+  - message: { to: player, text: "Stone Age reached, {player}! Your tools are in your inventory." }
+on_failure:
+  retry: { max_attempts: 10, backoff: exponential, max_delay: 10m }
+  continue_after_failed_action: false
+limits:
+  max_executions_per_minute: 120

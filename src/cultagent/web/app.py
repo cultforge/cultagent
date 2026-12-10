@@ -12,6 +12,7 @@ from cultagent.app import CultAgentApp
 from cultagent.files import FileManager
 from cultagent.servers.install import SERVER_LOADERS
 from cultagent.web import STATIC_DIR, TEMPLATES_DIR
+from cultagent.web.security import LOCAL_PANEL_ACTOR, LocalOriginGuard, allowed_hosts_for_port
 
 logger = logging.getLogger("cultagent.web")
 
@@ -708,10 +709,12 @@ def create_web_app(agent: CultAgentApp):
         name = body.get("command")
         if not name:
             return _json({"ok": False, "error": "command required"}, status_code=400)
+        # The caller is unauthenticated loopback: never trust a body-supplied actor_id
+        # (plan §2.3 S1). Audit records the panel as the actor.
         result = await agent.dispatch(
             name,
             params=body.get("params") or {},
-            actor_id=body.get("actor_id"),
+            actor_id=LOCAL_PANEL_ACTOR,
             resource_id=body.get("resource_id"),
         )
         return _json(result, status_code=200 if result.get("ok") else 400)
@@ -1335,10 +1338,24 @@ def create_web_app(agent: CultAgentApp):
             api_server_mod_configs,
             methods=["GET", "PUT"],
         ),
-        Route("/v1/servers/{server_id}/{action}", api_server_action, methods=["POST"]),
-        Mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static"),
     ]
-    return Starlette(routes=routes)
+    from cultagent.automation.web import automation_routes
+
+    # Automation routes are registered before the generic `{action}` catch-all.
+    routes.extend(automation_routes(agent))
+    routes.extend(
+        [
+            Route("/v1/servers/{server_id}/{action}", api_server_action, methods=["POST"]),
+            Mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static"),
+        ]
+    )
+    from starlette.middleware import Middleware
+
+    allowed = allowed_hosts_for_port(int(agent.config.local.bind_port))
+    return Starlette(
+        routes=routes,
+        middleware=[Middleware(LocalOriginGuard, allowed_hosts=allowed)],
+    )
 
 
 async def serve_local_api(agent: CultAgentApp) -> Any:

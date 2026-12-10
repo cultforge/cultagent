@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,20 @@ from cultagent.content.modrinth import dedupe_mods_by_project
 logger = logging.getLogger("cultagent.content.refresh")
 
 _MANAGED_SUFFIXES = {".jar", ".zip", ".jar.disabled"}
+
+# System-managed content (plan P0.5): files CultAgent itself installs into content folders.
+# They are never pruned by a build refresh. Patterns are fnmatch globs on the server-relative
+# POSIX path, e.g. the automation bridge jar ``mods/cultbridge-*.jar``.
+_SYSTEM_MANAGED_GLOBS: set[str] = {"mods/cultbridge-*.jar"}
+
+
+def register_system_managed(pattern: str) -> None:
+    _SYSTEM_MANAGED_GLOBS.add(pattern.replace("\\", "/").lstrip("/"))
+
+
+def is_system_managed(rel_path: str) -> bool:
+    rel = rel_path.replace("\\", "/").lstrip("/")
+    return any(fnmatch.fnmatchcase(rel, pat) for pat in _SYSTEM_MANAGED_GLOBS)
 
 
 def expected_content_paths(
@@ -79,7 +94,7 @@ def prune_unmanaged_content(
                 rel = path.relative_to(root).as_posix()
             except ValueError:
                 continue
-            if rel in keep_norm:
+            if rel in keep_norm or is_system_managed(rel):
                 continue
             # Keep disabled twin if enabled form is kept
             if rel.endswith(".disabled"):
@@ -155,6 +170,9 @@ async def refresh_server_from_manifest(
         pruned = prune_unmanaged_content(root, expected, dry_run=False)
 
     dedupe = dedupe_mods_by_project(root)
+    emit = getattr(app.servers, "emit", None)
+    if callable(emit):
+        emit("content_changed", server_id, pruned=len(pruned))
 
     install_ok = bool((install_result.get("install") or {}).get("ok", True))
     return {

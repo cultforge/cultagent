@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from cultagent.app import CultAgentApp
@@ -12,6 +13,17 @@ from cultagent.cloud.client import CloudError, CultForgeClient
 from cultagent.cloud.registration import apply_registration, normalize_action
 from cultagent.identity import AgentStatus
 from cultagent.settings import AgentConfig, CloudSection
+
+
+def _offline_cloud(app: CultAgentApp) -> None:
+    """Keep control-plane tests hermetic: every real HTTP call gets a canned 404."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": f"offline test: {request.url.path}"})
+
+    app.cloud_client._http = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler)
+    )
 
 
 def test_normalize_action_aliases() -> None:
@@ -233,6 +245,7 @@ async def test_control_plane_tick_executes_command(
         },
         agent_token="cagt_cp",
     )
+    _offline_cloud(app)
 
     async def fake_heartbeat(*_a: Any, **_k: Any) -> dict[str, Any]:
         return {"status": True, "data": {}}
@@ -340,6 +353,7 @@ async def test_429_backs_off_heartbeat(
         },
         agent_token="cagt_cp",
     )
+    _offline_cloud(app)
 
     heartbeats = 0
 

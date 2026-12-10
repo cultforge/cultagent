@@ -22,7 +22,7 @@ from cultagent.content.refresh import prune_unmanaged_content
 from cultagent.servers.manager import LifecycleEvent, ServerManager
 from cultagent.servers.models import ServerRecord
 
-from .conftest import STEVE, STONE_TOOLS, add_rule, make_runtime, stone_age
+from .conftest import STEVE, STONE_TOOLS, Clock, add_rule, make_runtime, stone_age
 
 
 def make_jar_dir(base: Path, payload: bytes = b"PK-fake-jar", version: str = "1.0.0") -> Path:
@@ -322,4 +322,25 @@ async def test_rollback_detected_and_reconcile_redispatches(tmp_path: Path) -> N
     # Running it again finds every marker present: nothing re-dispatched.
     again = await reconcile()
     assert again["redispatched"] == []
+    await runtime.stop()
+
+
+async def test_reconcile_ignores_rewards_older_than_the_mod_marker_horizon(tmp_path: Path) -> None:
+    """CultBridge prunes markers after 30 days: an old missing marker is not a rollback."""
+    clock = Clock()
+    runtime = await make_runtime(tmp_path, clock=clock)
+    await add_rule(runtime, stone_age())
+    fake = FakeBridge("srv_test", "t", force_save=True)
+    await fake.attach_inprocess(runtime)
+    fake.join(STEVE)
+    fake.pickup(STEVE, "minecraft:cobblestone", 30)
+    await fake.settle()
+    p = fake.players[STEVE]
+    assert p.inv["minecraft:stone_pickaxe"] == 1
+    clock.advance(31 * 86400)
+    p.markers, p.disk_markers = {}, {}  # the mod pruned them
+    result = await fake.drive(reconcile_markers(runtime))
+    assert result["redispatched"] == []
+    await fake.settle()
+    assert p.inv["minecraft:stone_pickaxe"] == 1
     await runtime.stop()

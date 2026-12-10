@@ -53,6 +53,10 @@ class FakePlayer:
     xp_level: int = 0
     disk_xp_level: int = 0
     messages: list[str] = field(default_factory=list)
+    #: Vanilla ServerStatsCounter (all pickups, incl. ones the ledger ignores).
+    stats: dict[str, Counter[str]] = field(
+        default_factory=lambda: {c: Counter() for c in ("picked_up", "mined", "crafted", "killed")}
+    )
 
 
 class FakeBridge:
@@ -134,9 +138,11 @@ class FakeBridge:
     def pickup(self, uuid_: str, item: str, count: int, source: str = "world") -> None:
         p = self.players[uuid_]
         p.inv[item] += count
+        p.stats["picked_up"][item] += count
         self._emit("item_collected", p, {"item": item, "count": count, "source": source})
 
     def break_block(self, uuid_: str, block: str) -> None:
+        self.players[uuid_].stats["mined"][block] += 1
         self._emit("block_broken", self.players[uuid_], {"block": block})
 
     def event(self, uuid_: str, ev_type: str, data: dict[str, Any]) -> None:
@@ -261,7 +267,7 @@ class FakeBridge:
                 "xp_level": p.xp_level,
                 "gm": p.gm,
                 "dim": "minecraft:overworld",
-                "stats": {},
+                "stats": {c: dict(v) for c, v in p.stats.items()},
                 "advancements": [],
             }
         return out
@@ -330,6 +336,24 @@ class FakeBridge:
             "online": sorted(p.uuid for p in self.players.values() if p.online),
         }
 
+    async def drive(self, coro: Any) -> Any:
+        """Await ``coro`` while answering its queries (in-process transport)."""
+        task = asyncio.ensure_future(coro)
+        while not task.done():
+            await asyncio.sleep(0.005)
+            await self.flush()
+        return task.result()
+
+    def lose_unsent(self, reason: str = "queue_full") -> tuple[int, int] | None:
+        """Simulate the mod dropping events it could not queue: replace them by a gap."""
+        lost = [e for e in self.outbox if e["seq"] > self.acked]
+        if not lost:
+            return None
+        self.outbox = [e for e in self.outbox if e["seq"] <= self.acked]
+        span = (lost[0]["seq"], lost[-1]["seq"])
+        self.to_agent.append({"t": "gap", "from": span[0], "to": span[1], "reason": reason})
+        return span
+
     def queue_events(self) -> None:
         """Send everything unacked (what the mod's bridge thread does every tick)."""
         if self.connected:
@@ -373,7 +397,11 @@ class FakeBridge:
             sent = await self._runtime.executor.pump() if self.connected else 0
             moved += await self.flush()
             if not moved and not sent and not self.to_agent:
-                break
+                # Let background join hooks run far enough to send their queries.
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                if not self.to_agent:
+                    break
 
     # --- WebSocket transport -----------------------------------------------------------
 

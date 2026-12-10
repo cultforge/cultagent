@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from cultagent.automation import snapshots
 from cultagent.automation.bridge import protocol
 from cultagent.automation.bridge.session import BridgeSession
 from cultagent.automation.config import AutomationSection, ServerAutomationPrefs
@@ -87,6 +88,10 @@ class ServerAutomation:
         self.missions: Any = None
         self.planner: Any = None
         self.prefs = ServerAutomationPrefs()
+        self.join_hooks.append(self._snapshot_on_join)
+        self._maintenance_task: asyncio.Task[None] | None = None
+        self._background: set[asyncio.Task[Any]] = set()
+        self._last_prune = 0.0
 
     # --- lifecycle ---
 
@@ -96,6 +101,7 @@ class ServerAutomation:
         if run_executor and self._task is None:
             self._stop.clear()
             self._task = asyncio.create_task(self.executor.run(self._stop))
+            self._maintenance_task = asyncio.create_task(self._maintenance_loop())
 
     async def stop(self) -> None:
         for extension in (self.planner, self.missions):
@@ -106,6 +112,14 @@ class ServerAutomation:
                     logger.exception("extension stop failed on %s", self.server_id)
         self._stop.set()
         self.executor.wake()
+        for task in list(self._background):
+            task.cancel()
+        if self._background:
+            await asyncio.gather(*self._background, return_exceptions=True)
+        if self._maintenance_task is not None:
+            self._maintenance_task.cancel()
+            await asyncio.gather(self._maintenance_task, return_exceptions=True)
+            self._maintenance_task = None
         if self._task is not None:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
@@ -118,6 +132,88 @@ class ServerAutomation:
             if not fut.done():
                 fut.cancel()
         await self.store.close()
+
+    # --- snapshots, gap reconciliation, retention (Phase 3) ---
+
+    async def refresh_snapshot(self, player_uuid: str) -> dict[str, Any] | None:
+        """Query `player_snapshot`, store it, and credit ledger shortfalls after a gap."""
+        try:
+            data = await self.query("player_snapshot", {"player": player_uuid})
+        except (ConnectionError, RuntimeError, TimeoutError) as exc:
+            logger.debug("snapshot of %s on %s skipped: %s", player_uuid, self.server_id, exc)
+            return None
+        result = await self.store.write(
+            snapshots.stats_sync,
+            player_uuid,
+            data,
+            self.clock(),
+            subscribed=set(self.subscriptions()),
+        )
+        if result["credited"] and self.audit:
+            await self.audit(
+                operation="automation.gap_reconciled",
+                resource_id=self.server_id,
+                result="credited",
+                extra={"player_uuid": player_uuid, "credited": result["credited"]},
+            )
+        return data
+
+    def spawn(self, coro: Awaitable[Any]) -> asyncio.Task[Any]:
+        """Background task owned by this runtime (cancelled on stop, errors logged)."""
+        task = asyncio.ensure_future(coro)
+        self._background.add(task)
+        task.add_done_callback(self._background_done)
+        return task
+
+    def _background_done(self, task: asyncio.Task[Any]) -> None:
+        self._background.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error(
+                "background task failed on %s", self.server_id, exc_info=task.exception()
+            )
+
+    async def _run_join_hooks(self, player_uuid: str) -> None:
+        for hook in list(self.join_hooks):
+            try:
+                await hook(player_uuid)
+            except Exception:  # one hook must not starve the others
+                logger.exception("join hook failed on %s", self.server_id)
+
+    async def _snapshot_on_join(self, player_uuid: str) -> None:
+        await self.refresh_snapshot(player_uuid)
+
+    async def maintenance(self) -> dict[str, Any]:
+        now = self.clock()
+        out: dict[str, Any] = {"pruned": 0, "snapshots": 0, "gaps_reconciled": 0}
+        if now - self._last_prune >= 3600:
+            self._last_prune = now
+            cutoff_ms = int((now - self.settings.storage.event_retention_days * 86400) * 1000)
+            out["pruned"] = await self.store.write(snapshots.prune_events, cutoff_ms)
+        if self.session is None:
+            return out
+        interval = float(self.settings.planner.snapshot_interval_s)
+        open_gaps = self.counters.get("gaps", 0) and await self.store.read(
+            lambda c: c.execute("SELECT COUNT(*) FROM gap WHERE reconciled=0").fetchone()[0]
+        )
+        stale = await self.store.read(
+            snapshots.stale_online_players, now + 1 if open_gaps else now - interval
+        )
+        for player_uuid in stale:
+            if await self.refresh_snapshot(player_uuid) is not None:
+                out["snapshots"] += 1
+        if open_gaps and out["snapshots"] == len(stale):
+            out["gaps_reconciled"] = await self.store.write(snapshots.mark_gaps_reconciled, now)
+        return out
+
+    async def _maintenance_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                await asyncio.sleep(60)
+                await self.maintenance()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # maintenance must never kill the runtime
+                logger.exception("automation maintenance failed on %s", self.server_id)
 
     def _fault(self, point: str) -> None:
         if self.faults is not None:
@@ -286,8 +382,9 @@ class ServerAutomation:
                 await self._alert(alert)
         for player_uuid in result.joined:
             await self.executor.player_joined(player_uuid)
-            for hook in list(self.join_hooks):
-                await hook(player_uuid)
+            # Join hooks may query the mod (snapshots, planner). Never await a query while
+            # handling a frame: the answer arrives on this same connection.
+            self.spawn(self._run_join_hooks(player_uuid))
         for player_uuid, name, args in result.commands:
             for hook in list(self.command_hooks):
                 await hook(player_uuid, name, args)

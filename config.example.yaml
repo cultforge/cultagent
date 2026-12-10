@@ -50,3 +50,35 @@ content:
 logging:
   level: "INFO"
   file: ""
+# Player automation for Forge 1.20.1 servers (docs/automation/). Servers opt in one by one
+# with `automation.configure enabled=true`; this section holds agent-wide defaults.
+automation:
+  enabled: true               # agent-wide kill switch
+  bridge:
+    handshake_timeout_s: 5
+    connect_grace_s: 120      # "degraded: bridge_not_connected" after this
+    max_frame_bytes: 262144
+    max_frames_per_s: 50
+  storage:
+    event_retention_days: 30
+    synchronous: "FULL"       # FULL | NORMAL (FULL: every commit fsynced before ack)
+  executor:
+    max_inflight_per_server: 16
+    action_deadline_s: 10
+    force_player_save_on_reward: true
+  commands:
+    permission_level: 2       # capped at 2 (also enforced by the mod)
+    allowlist: [give, effect, xp, tp, title, tellraw, playsound, particle, summon, clear, advancement]
+  missions:
+    max_active_per_player: 3
+    max_offers_per_day: 6
+    guild_source: "approve"   # auto | approve | off
+    allow_cloud_commands: false
+    reward_over_cap: "approve"  # clamp | approve | reject
+    reward_value_cap: 4096
+  planner:
+    enabled: true
+    cpu_budget_pct: 2.0
+    snapshot_interval_s: 600
+    epsilon: 0.1
+    decision_interval_s: 1800

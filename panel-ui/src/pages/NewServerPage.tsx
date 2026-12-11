@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Button } from "../components/Button";
+import { PageHeader } from "../components/PageHeader";
 import type { ShellOutlet } from "../components/Shell";
 import {
   cultApi,
@@ -298,14 +299,12 @@ export function NewServerPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
-      <div>
-        <h1 className="m-0 text-[22px] font-semibold tracking-tight">Create your server</h1>
-        <p className="m-0 mt-1.5 text-[13px] text-muted">
-          Scratch install, clone a guild catalog server, or deploy a published build — same arsenal
-          as <code className="font-mono text-[11px]">cf-agent</code>.
-        </p>
-      </div>
+    <>
+    <PageHeader
+      title="New server"
+      subtitle={<>Install a loader from scratch, clone a server from your guild catalog, or deploy a published build. Same options as <code className="text-fg-2">cf-agent</code>.</>}
+    />
+    <div className="max-w-3xl space-y-5">
 
       {/* Path picker */}
       {(step === 0 || path === null) && (
@@ -737,5 +736,6 @@ export function NewServerPage() {
         </section>
       )}
     </div>
+    </>
   );
 }

@@ -614,3 +614,43 @@ export const cultApi = {
   acceptEula: (id: string) =>
     api(`/v1/servers/${id}/eula`, { method: "POST", body: "{}" }),
 };
+
+/* ---- Player automation and missions (src/cultagent/automation/web.py) ---- */
+
+export type AutomationStatus = {
+  server_id: string;
+  agent_enabled?: boolean;
+  eligible?: boolean;
+  eligibility?: string;
+  state?: string;
+  prefs?: { enabled?: boolean; planner?: boolean; guild_missions?: boolean };
+  bridge?: { state?: string; reason?: string | null; connected_at?: number | null; last_frame_at?: number | null; mod_version?: string | null };
+  bridge_jar?: { version?: string };
+  counters?: { events?: number; duplicates?: number; frames?: number; gaps?: number; rejected?: number };
+  players?: { known?: number; online?: number };
+  missions?: { active_missions?: number; counters?: { completed?: number; expired?: number; abandoned?: number; offers?: number } };
+  open_gaps?: number;
+  guild_missions?: { capability?: string; last_error?: string | null };
+};
+export type AutomationRule = { rule_id: string; name?: string; trigger?: string; repeat?: string; actions?: string[]; enabled?: boolean | number; state?: string; revision?: number; current_revision?: number; updated_at?: number };
+export type AutomationExecution = { exec_id: string; rule_id: string; player_uuid: string; state: string; attempts: number; failure_code?: string | null; failure_detail?: string | null; created_at?: number; source?: string };
+export type AutomationEvent = { seq?: number; type?: string; player_uuid?: string; player?: string; name?: string; ts?: number; [key: string]: unknown };
+export type Mission = { mission_id: string; source: string; revision?: number; state: string; state_reason?: string | null; ends_at?: number | null; open_assignments?: number; completed?: number; title?: string };
+export type PlannerStatus = { enabled?: boolean; disabled_reason?: string | null; settings?: Record<string, unknown>; counters?: Record<string, number>; last_round_at?: number | null; last_error?: string | null; completion_rate?: number | null; decisions_total?: number };
+
+type Envelope<T> = { ok: boolean; data: T; error?: string | null };
+const auto = <T>(id: string, path: string, opts?: RequestInit) => api<Envelope<T>>(`/v1/servers/${encodeURIComponent(id)}/${path}`, opts).then((r) => r.data);
+const post = (body: unknown, method = "POST"): RequestInit => ({ method, body: JSON.stringify(body) });
+
+export const automationApi = {
+  status: (id: string) => auto<AutomationStatus>(id, "automation"),
+  configure: (id: string, prefs: { enabled?: boolean; planner?: boolean; guild_missions?: boolean }) => auto(id, "automation", post(prefs)),
+  rules: (id: string) => auto<{ rules: AutomationRule[] }>(id, "automation/rules"),
+  toggleRule: (id: string, ruleId: string, enabled: boolean, confirm: boolean) => auto(id, `automation/rules/${encodeURIComponent(ruleId)}:toggle`, post({ enabled, confirm })),
+  executions: (id: string) => auto<{ executions: AutomationExecution[] }>(id, "automation/executions?limit=100"),
+  executionAction: (id: string, execId: string, action: "retry" | "cancel") => auto(id, `automation/executions/${encodeURIComponent(execId)}:${action}`, post({})),
+  events: (id: string) => auto<{ events: AutomationEvent[] }>(id, "automation/events?limit=200"),
+  missions: (id: string) => auto<{ missions: Mission[] }>(id, "missions"),
+  missionAction: (id: string, missionId: string, action: "withdraw" | "approve") => auto(id, `missions/${encodeURIComponent(missionId)}:${action}`, post({ confirm: true })),
+  planner: (id: string) => auto<PlannerStatus>(id, "missions/planner"),
+};

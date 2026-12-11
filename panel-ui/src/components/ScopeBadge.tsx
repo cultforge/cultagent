@@ -1,14 +1,8 @@
 import type { ServerRecord } from "../lib/api";
+import { cn } from "../lib/cn";
 import { scopeBadge } from "../lib/servers";
 
-const STYLES: Record<string, string> = {
-  guild:
-    "border-violet-400/40 bg-violet-500/15 text-violet-200",
-  personal:
-    "border-sky-400/40 bg-sky-500/10 text-sky-200",
-  local:
-    "border-border bg-card-2/80 text-muted",
-};
+const DOTS: Record<string, string> = { guild: "bg-accent", personal: "bg-info", local: "bg-fg-3" };
 
 type Props = {
   server: ServerRecord;
@@ -17,22 +11,13 @@ type Props = {
   detailed?: boolean;
 };
 
-export function ScopeBadge({ server, className = "", detailed = false }: Props) {
+/** Where a server comes from, as a chip: guild, personal cloud or local. */
+export function ScopeBadge({ server, className, detailed = false }: Props) {
   const badge = scopeBadge(server);
-  const text =
-    detailed && badge.scope === "guild"
-      ? "Guild server"
-      : detailed && badge.scope === "personal"
-        ? "Personal cloud"
-        : badge.label;
+  const text = detailed && badge.scope === "guild" ? "Guild server" : detailed && badge.scope === "personal" ? "Personal cloud" : badge.label;
   return (
-    <span
-      className={[
-        "inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-        STYLES[badge.scope] || STYLES.local,
-        className,
-      ].join(" ")}
-    >
+    <span className={cn("inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[5px] border border-line px-1.5 text-[11px] font-medium text-fg-2", className)}>
+      <span className={cn("size-1.5 rounded-full", DOTS[badge.scope] || DOTS.local)} />
       {text}
     </span>
   );

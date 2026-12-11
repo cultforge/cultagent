@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { Button } from "../components/Button";
+import { DataTable } from "../components/DataTable";
+import { Field, Panel, Select, TextInput } from "../components/kit";
+import { PageHeader } from "../components/PageHeader";
 import type { ShellOutlet } from "../components/Shell";
 import { cultApi, humanizeError, type ServerRecord } from "../lib/api";
 
@@ -11,9 +14,6 @@ type Profile = {
   values?: Record<string, unknown>;
 };
 
-const inputCls =
-  "mt-1.5 w-full rounded-md border border-border bg-oled-elev px-3 py-2 text-[13px] text-text outline-none focus:border-neon/40";
-const labelCls = "block text-[13px] font-medium text-text";
 
 export function ProfilesPage() {
   const { setFlash } = useOutletContext<ShellOutlet>();
@@ -26,6 +26,8 @@ export function ProfilesPage() {
   const [mode, setMode] = useState("merge");
   const [diffOut, setDiffOut] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const [srv, listed] = await Promise.all([
@@ -51,6 +53,7 @@ export function ProfilesPage() {
         })
       : [];
     setProfiles(list);
+    setError(null);
     setApplyProfile((prev) => prev || list[0]?.name || "");
   }, []);
 
@@ -60,7 +63,9 @@ export function ProfilesPage() {
       try {
         await refresh();
       } catch (e) {
-        if (alive) setFlash({ msg: humanizeError(e), ok: false });
+        if (alive) setError(humanizeError(e));
+      } finally {
+        if (alive) setLoading(false);
       }
     })();
     return () => {
@@ -136,131 +141,96 @@ export function ProfilesPage() {
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="m-0 text-[22px] font-semibold tracking-tight">Config profiles</h1>
-        <p className="m-0 mt-1.5 text-[13px] text-muted">
-          Reusable server.properties snapshots. Diff before apply.
-        </p>
+    <>
+      <PageHeader title="Config profiles" subtitle="Reusable server.properties snapshots. Capture one from a server, then preview the diff before applying it to another." />
+      <div className="space-y-5">
+        <DataTable<Profile>
+          label="Profiles"
+          rows={profiles}
+          loading={loading}
+          error={error}
+          onRetry={() => refresh().catch((e) => setError(humanizeError(e)))}
+          rowKey={(p) => p.name}
+          empty={{ title: "No profiles yet", body: "Capture one from a server below." }}
+          columns={[
+            { id: "name", header: "Profile", sort: (p) => p.name, cell: (p) => <span className="font-medium text-fg">{p.name}</span> },
+            { id: "keys", header: "Keys", width: 90, align: "right", sort: (p) => p.keys ?? 0, cell: (p) => <span className="tabular">{p.keys ?? 0}</span> },
+            { id: "desc", header: "Description", cell: (p) => <span className="truncate text-fg-3">{p.description || ""}</span> },
+          ]}
+        />
+        <div className="grid gap-5 min-[1200px]:grid-cols-2">
+          <Panel title="Capture">
+            <form className="space-y-4" onSubmit={capture}>
+              <Field label="Profile name">
+                <TextInput required placeholder="production" value={captureName} onChange={(e) => setCaptureName(e.target.value)} />
+              </Field>
+              <Field label="From server">
+                <Select required value={captureServer} onChange={(e) => setCaptureServer(e.target.value)}>
+                  {servers.length === 0 && <option value="">No servers</option>}
+                  {servers.map((s) => (
+                    <option key={s.server_id} value={s.server_id}>
+                      {s.name} ({s.server_id})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Button variant="primary" type="submit" disabled={busy || !servers.length || !captureName.trim()}>
+                Capture properties
+              </Button>
+            </form>
+          </Panel>
+          <Panel title="Apply">
+            <form className="space-y-4" onSubmit={apply}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Profile">
+                  <Select required value={applyProfile} onChange={(e) => setApplyProfile(e.target.value)} disabled={!profiles.length}>
+                    {profiles.length === 0 && <option value="">No profiles yet</option>}
+                    {profiles.map((p) => (
+                      <option key={p.name} value={p.name}>
+                        {p.name} ({p.keys ?? 0} keys)
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Target server">
+                  <Select required value={applyServer} onChange={(e) => setApplyServer(e.target.value)}>
+                    {servers.map((s) => (
+                      <option key={s.server_id} value={s.server_id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+              <Field label="Mode" hint="Merge changes only the keys in the profile; replace makes the file match it.">
+                <Select value={mode} onChange={(e) => setMode(e.target.value)}>
+                  <option value="merge">Merge</option>
+                  <option value="replace">Replace</option>
+                </Select>
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  disabled={busy || !profiles.length}
+                  onClick={async () => {
+                    try {
+                      await previewDiff();
+                    } catch (err) {
+                      setFlash({ msg: humanizeError(err), ok: false });
+                    }
+                  }}
+                >
+                  Preview diff
+                </Button>
+                <Button variant="primary" type="submit" disabled={busy || !profiles.length}>
+                  Apply
+                </Button>
+              </div>
+              {diffOut && <pre className="m-0 max-h-[240px] overflow-auto whitespace-pre-wrap rounded-md border border-line bg-void p-3 font-mono text-[11.5px] text-fg-2">{diffOut}</pre>}
+            </form>
+          </Panel>
+        </div>
       </div>
-
-      <section className="cf-panel max-w-2xl space-y-3 p-5">
-        <h2 className="m-0 text-[13px] font-semibold">Capture</h2>
-        <form className="space-y-3" onSubmit={capture}>
-          <label className={labelCls}>
-            Profile name
-            <input
-              className={inputCls}
-              required
-              placeholder="production"
-              value={captureName}
-              onChange={(e) => setCaptureName(e.target.value)}
-            />
-          </label>
-          <label className={labelCls}>
-            From server
-            <select
-              className={inputCls}
-              required
-              value={captureServer}
-              onChange={(e) => setCaptureServer(e.target.value)}
-            >
-              {servers.length === 0 && <option value="">No servers</option>}
-              {servers.map((s) => (
-                <option key={s.server_id} value={s.server_id}>
-                  {s.name} ({s.server_id})
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button variant="primary" type="submit" disabled={busy || !servers.length}>
-            Capture current properties
-          </Button>
-        </form>
-      </section>
-
-      <section className="cf-panel max-w-2xl space-y-3 p-5">
-        <h2 className="m-0 text-[13px] font-semibold">Apply</h2>
-        <form className="space-y-3" onSubmit={apply}>
-          <label className={labelCls}>
-            Profile
-            <select
-              className={inputCls}
-              required
-              value={applyProfile}
-              onChange={(e) => setApplyProfile(e.target.value)}
-            >
-              {profiles.length === 0 && <option value="">No profiles yet</option>}
-              {profiles.map((p) => (
-                <option key={p.name} value={p.name}>
-                  {p.name} ({p.keys ?? 0} keys)
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={labelCls}>
-            Target server
-            <select
-              className={inputCls}
-              required
-              value={applyServer}
-              onChange={(e) => setApplyServer(e.target.value)}
-            >
-              {servers.map((s) => (
-                <option key={s.server_id} value={s.server_id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className={labelCls}>
-            Mode
-            <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="merge">merge</option>
-              <option value="replace">replace</option>
-            </select>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="ghost"
-              type="button"
-              disabled={busy || !profiles.length}
-              onClick={async () => {
-                try {
-                  await previewDiff();
-                } catch (err) {
-                  setFlash({ msg: humanizeError(err), ok: false });
-                }
-              }}
-            >
-              Preview diff
-            </Button>
-            <Button variant="primary" type="submit" disabled={busy || !profiles.length}>
-              Apply with confirm
-            </Button>
-          </div>
-        </form>
-        <pre className="min-h-[3rem] overflow-auto rounded-md border border-border bg-oled p-3 font-mono text-[12px] text-text-dim whitespace-pre-wrap">
-          {diffOut || " "}
-        </pre>
-      </section>
-
-      <section className="cf-panel max-w-2xl p-5">
-        <h2 className="m-0 text-[13px] font-semibold">Saved profiles</h2>
-        {profiles.length === 0 ? (
-          <p className="m-0 mt-3 text-[13px] text-muted">No profiles yet. Capture from a server above.</p>
-        ) : (
-          <ul className="m-0 mt-3 list-none space-y-2 p-0">
-            {profiles.map((p) => (
-              <li key={p.name} className="rounded-md border border-border bg-card-2/40 px-3 py-2">
-                <div className="text-[13px] font-medium">{p.name}</div>
-                <div className="text-[12px] text-muted">{p.keys ?? 0} keys</div>
-                {p.description && <div className="mt-0.5 text-[12px] text-muted">{p.description}</div>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </div>
+    </>
   );
 }

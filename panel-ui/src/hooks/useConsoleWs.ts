@@ -20,7 +20,7 @@ function wsUrl(serverId: string): string {
  * Near-zero-latency console: prefer WebSocket push; HTTP poll fallback.
  */
 export function useConsoleWs(serverId: string) {
-  const [lines, setLines] = useState<string[]>([]);
+  const [log, setLog] = useState<{ base: number; lines: string[] }>({ base: 0, lines: [] });
   const [transport, setTransport] = useState<"ws" | "poll" | "offline">("offline");
   const wsRef = useRef<WebSocket | null>(null);
   const afterSeq = useRef(0);
@@ -31,9 +31,11 @@ export function useConsoleWs(serverId: string) {
       .map((item) => lineText(item as string | { text?: string }))
       .filter(Boolean) as string[];
     if (!texts.length) return;
-    setLines((prev) => {
-      const next = prev.concat(texts);
-      return next.length > 4000 ? next.slice(-3500) : next;
+    setLog((prev) => {
+      const next = prev.lines.concat(texts);
+      if (next.length <= 4000) return { base: prev.base, lines: next };
+      const drop = next.length - 3500;
+      return { base: prev.base + drop, lines: next.slice(drop) };
     });
     for (const item of raw) {
       if (item && typeof item === "object" && "seq" in item) {
@@ -110,7 +112,7 @@ export function useConsoleWs(serverId: string) {
     if (!serverId) return;
     let closed = false;
     afterSeq.current = 0;
-    setLines([]);
+    setLog({ base: 0, lines: [] });
 
     const connect = () => {
       if (closed) return;
@@ -167,5 +169,5 @@ export function useConsoleWs(serverId: string) {
     };
   }, [appendLines, serverId, startPoll, stopPoll]);
 
-  return { lines, transport, sendCommand, sendControl, refresh: pollOnce };
+  return { lines: log.lines, base: log.base, transport, sendCommand, sendControl, refresh: pollOnce };
 }

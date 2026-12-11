@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { ServerLayout } from "./layouts/ServerLayout";
 import { AdminPage } from "./pages/AdminPage";
+import { AutomationPage } from "./pages/AutomationPage";
 import { BackupsPage } from "./pages/BackupsPage";
 import { BuildsPage } from "./pages/BuildsPage";
 import { CloudPage } from "./pages/CloudPage";
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="backups" element={<BackupsPage />} />
           <Route path="mods" element={<ModsPage />} />
           <Route path="metrics" element={<MetricsPage />} />
+          <Route path="automation" element={<AutomationPage />} />
           <Route path="admin" element={<AdminPage />} />
         </Route>
         <Route path="network" element={<NetworkPage />} />

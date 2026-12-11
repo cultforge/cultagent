@@ -30,7 +30,9 @@ export function useFleet(pollMs = 8000) {
       }
     })();
     const t = setInterval(() => {
-      refresh().catch(() => undefined);
+      refresh().catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      });
     }, pollMs);
     return () => {
       alive = false;

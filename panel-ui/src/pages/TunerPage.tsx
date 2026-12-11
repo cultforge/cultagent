@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
 import { Button } from "../components/Button";
+import { SaveBar } from "../components/kit";
 import type { ServerOutlet } from "../layouts/ServerLayout";
 import { cultApi, humanizeError } from "../lib/api";
 
@@ -338,24 +339,17 @@ export function TunerPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="m-0 text-[15px] font-semibold">JVM tuner</h2>
+          <h2 className="m-0 text-[13.5px] font-semibold">JVM flags</h2>
           <p className="m-0 mt-0.5 text-[12px] text-muted">
             Fine-tune heap and GC flags with controls — no raw editing required.
             {source === "user_jvm_args.txt" && (
               <span className="ml-2 text-text-dim">Synced to user_jvm_args.txt</span>
             )}
-            {dirty && <span className="ml-2 text-warn">Unsaved changes</span>}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" disabled={!dirty || saving} onClick={() => setDraft({ ...saved })}>
-            Reset
-          </Button>
           <Button variant="ghost" onClick={() => setShowRaw((v) => !v)}>
-            {showRaw ? "Hide raw" : "Advanced raw"}
-          </Button>
-          <Button variant="primary" disabled={saving || !dirty} onClick={() => saveValues(draft)}>
-            Save flags
+            {showRaw ? "Hide raw flags" : "Edit raw flags"}
           </Button>
         </div>
       </div>
@@ -452,6 +446,7 @@ export function TunerPage() {
           />
         </section>
       )}
+      <SaveBar dirty={dirty} saving={saving} onDiscard={() => setDraft({ ...saved })} onSave={() => saveValues(draft)} label="Unsaved JVM flags" />
     </div>
   );
 }

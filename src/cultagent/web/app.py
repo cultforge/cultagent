@@ -1280,6 +1280,9 @@ def create_web_app(agent: CultAgentApp):
         Route("/panel/servers/{server_id}/mods", server_mods),
         Route("/panel/servers/{server_id}/metrics", server_metrics),
         Route("/panel/servers/{server_id}/admin", server_admin),
+        # SPA-only tabs (no Jinja fallback): deep links and reloads must not 404.
+        Route("/panel/servers/{server_id}/mod-config", spa_index),
+        Route("/panel/servers/{server_id}/automation", spa_index),
         Route("/panel/system", system_page),
         Route("/panel/builds", builds_page),
         Route("/panel/network", network_page),

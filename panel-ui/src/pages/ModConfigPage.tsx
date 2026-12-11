@@ -74,7 +74,7 @@ export function ModConfigPage() {
   }
 
   return (
-    <div className="cf-spatial-stage grid gap-4 lg:grid-cols-[240px_1fr]">
+    <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
       <aside className="cf-panel flex max-h-[70vh] flex-col overflow-hidden p-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="m-0 text-[13px] font-semibold">Mod configs</h2>

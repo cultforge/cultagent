@@ -60,15 +60,16 @@ export function formatUptime(seconds: number | null | undefined): string {
 
 export const SERVER_TABS = [
   { id: "overview", label: "Overview", path: (id: string) => `/servers/${id}` },
-  { id: "console", label: "Terminal", path: (id: string) => `/servers/${id}/console` },
+  { id: "console", label: "Console", path: (id: string) => `/servers/${id}/console` },
   { id: "files", label: "Files", path: (id: string) => `/servers/${id}/files` },
-  { id: "config", label: "Config", path: (id: string) => `/servers/${id}/config` },
-  { id: "mod-config", label: "Mod cfg", path: (id: string) => `/servers/${id}/mod-config` },
-  { id: "tuner", label: "Tuner", path: (id: string) => `/servers/${id}/tuner` },
-  { id: "backups", label: "Backups", path: (id: string) => `/servers/${id}/backups` },
   { id: "mods", label: "Mods", path: (id: string) => `/servers/${id}/mods` },
+  { id: "backups", label: "Backups", path: (id: string) => `/servers/${id}/backups` },
+  { id: "config", label: "Config", path: (id: string) => `/servers/${id}/config` },
+  { id: "mod-config", label: "Mod config", path: (id: string) => `/servers/${id}/mod-config` },
+  { id: "tuner", label: "JVM", path: (id: string) => `/servers/${id}/tuner` },
   { id: "metrics", label: "Metrics", path: (id: string) => `/servers/${id}/metrics` },
-  { id: "admin", label: "Players", path: (id: string) => `/servers/${id}/admin` },
+  { id: "automation", label: "Automation", path: (id: string) => `/servers/${id}/automation` },
+  { id: "admin", label: "Admin", path: (id: string) => `/servers/${id}/admin` },
 ] as const;
 
 export type ServerTabId = (typeof SERVER_TABS)[number]["id"];

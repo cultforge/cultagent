@@ -314,3 +314,17 @@ async def test_no_guild_identity_means_no_sync(env) -> None:
     assert (await env.sync.fetch(force=True)) == {"skipped": "no_guild"}
     out = await env.sync.apply_desired(1, [gm(1)])
     assert out["rejected"][0]["reason"] == "foreign_guild"
+
+
+async def test_real_backend_pull_response_applies(env) -> None:
+    """Contract proof: the body is captured from cult_core2's GET /v1/agent/guild/missions
+    (RX02 backend test, guild gld_1, node primary for gs_A), not hand-written."""
+    body = json.loads((Path(__file__).parent / "fixtures" / "guild_missions_pull.json").read_text())
+    (doc,) = body["data"]["missions"]
+    env.cloud.get_response = (200, body)
+    out = await env.sync.fetch(force=True)
+    assert env.sync.capability == "supported" and out["version"] == body["data"]["version"]
+    assert out["rejected"] == []
+    assert (await missions_of(env.runtimes["srv_test"]))[doc["mission_id"]]["state"] == "active"
+    assert await missions_of(env.runtimes["srv_b"]) == {}  # gs_B is not in the served scope
+    assert (await env.sync.fetch(force=True))["ignored"] == "stale_version"  # same version again

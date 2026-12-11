@@ -1,49 +1,23 @@
 import type { ReactNode } from "react";
-import { ProgressBar } from "./ProgressBar";
+import { cn } from "../lib/cn";
+import { Meter, TEXT, type KitTone } from "./kit";
 
 type Tone = "default" | "ok" | "warn" | "danger";
+const KIT: Record<Tone, KitTone> = { default: "neutral", ok: "ok", warn: "warn", danger: "bad" };
 
-const valueTone: Record<Tone, string> = {
-  default: "text-text",
-  ok: "text-ok",
-  warn: "text-warn",
-  danger: "text-danger",
-};
-
-export function KpiCard({
-  label,
-  value,
-  hint,
-  percent,
-  tone = "default",
-  icon,
-}: {
-  label: string;
-  value: ReactNode;
-  hint?: ReactNode;
-  percent?: number | null;
-  tone?: Tone;
-  icon?: ReactNode;
-}) {
+/** One number with a label, optional sub line and usage bar. */
+export function KpiCard({ label, value, hint, percent, tone = "default", icon }: { label: string; value: ReactNode; hint?: ReactNode; percent?: number | null; tone?: Tone; icon?: ReactNode }) {
   return (
-    <div className="cf-panel group relative overflow-hidden p-4 transition-colors hover:border-border-soft">
-      <div className="flex items-start justify-between gap-2">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-muted">
-          {label}
-        </div>
-        {icon ? <span className="text-muted opacity-70">{icon}</span> : null}
+    <div className="min-w-0 rounded-lg border border-line bg-ink-1 px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="truncate text-[11.5px] text-fg-3">{label}</div>
+        {icon ? <span className="text-fg-4 [&_svg]:size-3.5">{icon}</span> : null}
       </div>
-      <div
-        className={`mt-1.5 text-[1.65rem] font-semibold leading-none tracking-tight tabular-nums ${valueTone[tone]}`}
-      >
-        {value}
-      </div>
-      {hint != null && (
-        <div className="mt-1.5 text-[12px] leading-snug text-text-dim">{hint}</div>
-      )}
+      <div className={cn("mt-1 truncate text-[20px] font-semibold leading-none tracking-[-0.01em] tabular", tone === "default" || tone === "ok" ? "text-fg" : TEXT[KIT[tone]])}>{value}</div>
+      {hint != null && <div className="mt-1.5 truncate text-[11px] text-fg-3">{hint}</div>}
       {percent != null && (
         <div className="mt-3">
-          <ProgressBar percent={percent} />
+          <Meter value={percent} />
         </div>
       )}
     </div>

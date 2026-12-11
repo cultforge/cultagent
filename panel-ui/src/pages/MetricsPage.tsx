@@ -1,23 +1,50 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { KpiCard, metricTone } from "../components/KpiCard";
-import { ProgressBar } from "../components/ProgressBar";
+import { Panel, StatStrip, type KitTone } from "../components/kit";
 import type { ServerOutlet } from "../layouts/ServerLayout";
 import { cultApi, flatMetrics, humanizeError, type FlatMetrics } from "../lib/api";
 import { formatUptime, isRunning } from "../lib/servers";
 
+type Sample = { t: number; cpu: number | null; mem: number | null; players: number };
+const KEEP = 120; // 10 minutes at 5 s
+
+const tone = (v: number | null | undefined): KitTone => (v == null ? "neutral" : v >= 90 ? "bad" : v >= 75 ? "warn" : "neutral");
+const pct = (v: number | null | undefined) => (v != null ? `${Math.round(v)}%` : "—");
+
+/** A 0–max line over the samples collected while this page is open. */
+function Spark({ values, max = 100, label }: { values: Array<number | null>; max?: number; label: string }) {
+  const W = 600;
+  const H = 120;
+  const pts = values.map((v, i) => (v == null ? null : [values.length < 2 ? W : (i / (KEEP - 1)) * W, H - (Math.min(v, max) / max) * (H - 4) - 2] as const));
+  const d = pts.reduce((acc, p, i) => (p ? `${acc}${acc && pts[i - 1] ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}` : acc), "");
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-[120px] w-full" role="img" aria-label={label}>
+      {[0.25, 0.5, 0.75].map((f) => (
+        <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} stroke="rgb(255 255 255 / 0.05)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+      ))}
+      {d && <path d={d} fill="none" stroke="var(--a)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />}
+    </svg>
+  );
+}
+
 export function MetricsPage() {
-  const { setFlash, detail } = useOutletContext<ServerOutlet>();
+  const { detail } = useOutletContext<ServerOutlet>();
   const [metrics, setMetrics] = useState<FlatMetrics>({});
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const players = Number(detail?.status.players ?? 0);
 
   useEffect(() => {
     let alive = true;
     async function tick() {
       try {
-        const raw = await cultApi.metrics();
-        if (alive) setMetrics(flatMetrics(raw));
+        const m = flatMetrics(await cultApi.metrics());
+        if (!alive) return;
+        setMetrics(m);
+        setError(null);
+        setSamples((s) => [...s.slice(-(KEEP - 1)), { t: Date.now(), cpu: m.cpu_percent ?? null, mem: m.memory_percent ?? null, players }]);
       } catch (e) {
-        if (alive) setFlash({ msg: humanizeError(e), ok: false });
+        if (alive) setError(humanizeError(e));
       }
     }
     tick();
@@ -26,67 +53,32 @@ export function MetricsPage() {
       alive = false;
       clearInterval(t);
     };
-  }, [setFlash]);
+  }, [players]);
 
   const status = detail?.status;
   const running = isRunning(status?.state);
+  const span = samples.length > 1 ? `last ${Math.max(1, Math.round((samples[samples.length - 1].t - samples[0].t) / 60000))} min` : "collecting";
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          label="Host CPU"
-          value={metrics.cpu_percent != null ? `${Math.round(metrics.cpu_percent)}%` : "—"}
-          percent={metrics.cpu_percent}
-          tone={metricTone(metrics.cpu_percent)}
-        />
-        <KpiCard
-          label="Host memory"
-          value={metrics.memory_percent != null ? `${Math.round(metrics.memory_percent)}%` : "—"}
-          hint={
-            metrics.memory_used_gb != null
-              ? `${metrics.memory_used_gb} / ${metrics.memory_total_gb} GB`
-              : undefined
-          }
-          percent={metrics.memory_percent}
-          tone={metricTone(metrics.memory_percent)}
-        />
-        <KpiCard
-          label="Disk"
-          value={metrics.disk_percent != null ? `${Math.round(metrics.disk_percent)}%` : "—"}
-          percent={metrics.disk_percent}
-          tone={metricTone(metrics.disk_percent)}
-        />
-        <KpiCard
-          label="Players"
-          value={`${status?.players ?? 0}${status?.max_players != null ? ` / ${status.max_players}` : ""}`}
-          hint={running ? `Uptime ${formatUptime(status?.uptime_seconds)}` : "Server offline"}
-          tone={running ? "ok" : "default"}
-        />
+    <div className="space-y-5">
+      {error && <div className="text-[12.5px] text-bad">Couldn't read host metrics: {error}</div>}
+      <StatStrip
+        items={[
+          { label: "Host CPU", value: pct(metrics.cpu_percent), tone: tone(metrics.cpu_percent), sub: "all cores" },
+          { label: "Host memory", value: pct(metrics.memory_percent), tone: tone(metrics.memory_percent), sub: metrics.memory_used_gb != null ? `${metrics.memory_used_gb} of ${metrics.memory_total_gb} GB` : undefined },
+          { label: "Disk", value: pct(metrics.disk_percent), tone: tone(metrics.disk_percent), sub: "agent volume" },
+          { label: "Players", value: `${status?.players ?? 0}${status?.max_players != null ? ` / ${status.max_players}` : ""}`, sub: running ? `up ${formatUptime(status?.uptime_seconds)}` : "server stopped" },
+        ]}
+      />
+      <div className="grid gap-5 min-[1200px]:grid-cols-2">
+        <Panel title="CPU" meta={span}>
+          <Spark label="Host CPU over time" values={samples.map((s) => s.cpu)} />
+        </Panel>
+        <Panel title="Memory" meta={span}>
+          <Spark label="Host memory over time" values={samples.map((s) => s.mem)} />
+        </Panel>
       </div>
-
-      <div className="cf-panel p-5">
-        <h2 className="m-0 text-[13px] font-semibold">Resource detail</h2>
-        <div className="mt-4 space-y-4">
-          {(
-            [
-              ["CPU", metrics.cpu_percent],
-              ["Memory", metrics.memory_percent],
-              ["Disk", metrics.disk_percent],
-            ] as const
-          ).map(([label, pct]) => (
-            <div key={label}>
-              <div className="mb-1.5 flex justify-between text-[12px]">
-                <span className="text-muted">{label}</span>
-                <span className="tabular-nums text-text-dim">
-                  {pct != null ? `${Math.round(pct)}%` : "—"}
-                </span>
-              </div>
-              <ProgressBar percent={pct} />
-            </div>
-          ))}
-        </div>
-      </div>
+      <p className="m-0 text-[11.5px] text-fg-3">The agent reports host totals; the charts cover the time this page has been open.</p>
     </div>
   );
 }

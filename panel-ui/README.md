@@ -23,4 +23,4 @@ npm run build
 
 Writes to `src/cultagent/web/static/spa/`. Open `http://127.0.0.1:8720/panel/dashboard`.
 
-Deep tabs (Terminal, Files, Config, Backups, Mods, Metrics, Players) and Network/Builds still use Jinja pages.
+Every panel route is in the SPA (styled to the CultForge Gen3 launcher tokens in `src/index.css`). The Jinja templates are only a fallback when `static/spa` is missing; `static/css/panel.css` uses the same palette.

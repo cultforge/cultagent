@@ -1,12 +1,19 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { cn } from "../lib/cn";
+
+type Variant = "primary" | "danger" | "ghost" | "default" | "outline";
+type Size = "sm" | "md" | "xl";
 
 type Props = {
-  children: ReactNode;
+  children?: ReactNode;
   className?: string;
-  variant?: "primary" | "danger" | "ghost" | "default";
-  size?: "md" | "xl";
+  variant?: Variant;
+  size?: Size;
   disabled?: boolean;
+  loading?: boolean;
+  icon?: ReactNode;
+  title?: string;
   onClick?: () => void;
   type?: "button" | "submit";
   href?: string;
@@ -14,11 +21,19 @@ type Props = {
   rel?: string;
 };
 
-const variants: Record<NonNullable<Props["variant"]>, string> = {
-  primary: "grad-forge text-black font-semibold border-transparent hover:brightness-110",
-  danger: "bg-transparent text-danger border-danger/40 hover:bg-danger/10",
-  ghost: "bg-transparent text-text-dim border-border hover:border-border-soft hover:text-text",
-  default: "bg-card-2 text-text border-border hover:border-border-soft",
+// Same variants as the launcher's ui/Button ("default" is its "secondary").
+const VARIANTS: Record<Variant, string> = {
+  primary: "bg-accent !text-accent-ink font-semibold hover:brightness-110 active:brightness-95",
+  default: "bg-ink-3 !text-fg border border-line hover:bg-ink-4 hover:border-line-2",
+  outline: "border border-line-2 !text-fg hover:bg-white/[0.05]",
+  ghost: "!text-fg-2 hover:!text-fg hover:bg-white/[0.06]",
+  danger: "bg-bad/10 !text-bad border border-bad/25 hover:bg-bad/20",
+};
+
+const SIZES: Record<Size, string> = {
+  sm: "h-7 px-2.5 text-[12px] gap-1.5 rounded-md",
+  md: "h-8 px-3 text-[12.5px] gap-1.5 rounded-md",
+  xl: "h-9 px-3.5 text-[13px] gap-2 rounded-lg",
 };
 
 /** Map /panel/... full paths onto the React Router basename (/panel). */
@@ -32,50 +47,49 @@ function panelTo(href: string): string | null {
   return null;
 }
 
-export function Button({
-  children,
-  className = "",
-  variant = "default",
-  size = "md",
-  disabled,
-  onClick,
-  type = "button",
-  href,
-  target,
-  rel,
-}: Props) {
-  const cls = [
-    "inline-flex items-center justify-center gap-2 rounded-md border text-[13px] transition-colors duration-150",
-    size === "xl" ? "px-4 py-2.5 min-w-[7rem]" : "px-3 py-1.5",
-    variants[variant],
-    disabled ? "opacity-45 pointer-events-none" : "",
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-3.5 animate-spin", className)} fill="none" aria-hidden>
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity=".2" strokeWidth="3" />
+      <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function Button({ children, className, variant = "default", size = "md", disabled, loading, icon, title, onClick, type = "button", href, target, rel }: Props) {
+  const cls = cn(
+    "inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-[background,color,filter,border-color] duration-150 [&_svg]:size-3.5 [&_svg]:shrink-0",
+    VARIANTS[variant],
+    SIZES[size],
+    (disabled || loading) && "pointer-events-none opacity-40",
     className,
-  ].join(" ");
+  );
+  const body = (
+    <>
+      {loading ? <Spinner /> : icon}
+      {children}
+    </>
+  );
 
   if (href) {
     const to = panelTo(href);
     if (to) {
       return (
-        <Link className={cls} to={to} onClick={onClick}>
-          {children}
+        <Link className={cls} to={to} onClick={onClick} title={title}>
+          {body}
         </Link>
       );
     }
     const external = /^https?:\/\//i.test(href);
     return (
-      <a
-        className={cls}
-        href={href}
-        target={target ?? (external ? "_blank" : undefined)}
-        rel={rel ?? (external ? "noopener noreferrer" : undefined)}
-      >
-        {children}
+      <a className={cls} href={href} title={title} target={target ?? (external ? "_blank" : undefined)} rel={rel ?? (external ? "noopener noreferrer" : undefined)}>
+        {body}
       </a>
     );
   }
   return (
-    <button type={type} className={cls} disabled={disabled} onClick={onClick}>
-      {children}
+    <button type={type} className={cls} disabled={disabled || loading} onClick={onClick} title={title}>
+      {body}
     </button>
   );
 }

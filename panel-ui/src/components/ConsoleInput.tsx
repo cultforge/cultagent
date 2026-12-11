@@ -125,7 +125,7 @@ export function ConsoleInput({
                   <span className="text-text">{s.label}</span>
                   <span className="mt-0.5 block truncate text-[11px] text-muted">{s.detail}</span>
                 </span>
-                <span className="shrink-0 text-[10px] uppercase tracking-wide text-muted">
+                <span className="shrink-0 text-[10px] text-muted">
                   {s.kind === "arg" ? "arg" : "cmd"}
                 </span>
               </button>
@@ -153,9 +153,9 @@ export function ConsoleInput({
         aria-expanded={open && suggestions.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
-        className="min-w-0 flex-1 rounded-md border border-border bg-oled-elev px-3 py-2 font-mono text-[13px] text-text outline-none focus:border-neon/40"
+        className="h-8 min-w-0 flex-1 rounded-md border border-line bg-ink-2 px-2.5 font-mono text-[12.5px] text-fg outline-none placeholder:text-fg-4 focus:border-accent/60"
       />
-      <Button type="submit" variant="primary" disabled={disabled || !value.trim()}>
+      <Button type="submit" disabled={disabled || !value.trim()}>
         Send
       </Button>
     </form>

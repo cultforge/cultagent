@@ -278,7 +278,7 @@ export function FilesPage() {
                       {item.is_dir ? <FolderIcon kind={kind} /> : <FileIcon />}
                       <span className="truncate">{item.name}</span>
                       {badge && (
-                        <span className="shrink-0 rounded border border-border bg-oled-elev px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted">
+                        <span className="shrink-0 rounded border border-border bg-oled-elev px-1.5 py-0.5 text-[10px] text-muted">
                           {badge}
                         </span>
                       )}

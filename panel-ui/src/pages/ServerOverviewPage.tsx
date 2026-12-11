@@ -1,44 +1,63 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
-import { Button } from "../components/Button";
 import { ConsoleInput } from "../components/ConsoleInput";
 import { ConsoleLog, lineText } from "../components/ConsoleLog";
+import { CopyText } from "../components/CopyText";
+import { DataTable } from "../components/DataTable";
 import { JoinCard } from "../components/JoinCard";
-import { MeterCard } from "../components/MeterCard";
+import { KeyValues, Meter, Panel, RelTime } from "../components/kit";
 import type { ServerOutlet } from "../layouts/ServerLayout";
-import { cultApi, flatMetrics, type FlatMetrics } from "../lib/api";
+import { cultApi, flatMetrics, humanizeError, type FlatMetrics, type LivePlayer } from "../lib/api";
+
+function HostRow({ label, value, sub }: { label: string; value: number | null | undefined; sub?: string }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-baseline justify-between text-[12px]">
+        <span className="text-fg-3">{label}</span>
+        <span className="text-fg-2 tabular">
+          {value != null ? `${Math.round(value)}%` : "—"}
+          {sub && <span className="ml-1.5 text-fg-3">{sub}</span>}
+        </span>
+      </div>
+      <Meter value={value} />
+    </div>
+  );
+}
 
 export function ServerOverviewPage() {
   const { setFlash, detail, refresh } = useOutletContext<ServerOutlet>();
   const [metrics, setMetrics] = useState<FlatMetrics>({});
   const [lines, setLines] = useState<string[]>([]);
+  const [consoleLoaded, setConsoleLoaded] = useState(false);
   const [cmd, setCmd] = useState("");
-  const consoleRef = useRef<HTMLDivElement>(null);
+  const [activeWorld, setActiveWorld] = useState<string | null>(null);
   const serverId = detail?.server.server_id || "";
 
   const loadConsole = useCallback(async () => {
     if (!serverId) return;
-    const [m, cons] = await Promise.all([
-      cultApi.metrics().catch(() => null),
-      cultApi.consoleRead(serverId, 120).catch(() => null),
-    ]);
+    const [m, cons] = await Promise.all([cultApi.metrics().catch(() => null), cultApi.consoleRead(serverId, 120).catch(() => null)]);
     setMetrics(flatMetrics(m));
-    const raw = cons?.data?.lines || [];
-    setLines(raw.map(lineText).filter(Boolean));
+    setLines((cons?.data?.lines || []).map(lineText).filter(Boolean));
+    setConsoleLoaded(true);
   }, [serverId]);
 
   useEffect(() => {
     loadConsole().catch(() => undefined);
-    const t = setInterval(() => {
-      loadConsole().catch(() => undefined);
-    }, 4000);
+    const t = setInterval(() => loadConsole().catch(() => undefined), 4000);
     return () => clearInterval(t);
   }, [loadConsole]);
 
   useEffect(() => {
-    const el = consoleRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [lines]);
+    if (!serverId) return;
+    let alive = true;
+    cultApi
+      .configGet(serverId)
+      .then((res) => alive && setActiveWorld(res.active_world || res.properties?.["level-name"] || null))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [serverId]);
 
   async function sendCmd(command: string) {
     if (!command || !serverId) return;
@@ -47,148 +66,82 @@ export function ServerOverviewPage() {
       setCmd("");
       await Promise.all([loadConsole(), refresh()]);
     } catch (err) {
-      setFlash({ msg: err instanceof Error ? err.message : String(err), ok: false });
+      setFlash({ msg: humanizeError(err), ok: false });
     }
   }
 
-  const [activeWorld, setActiveWorld] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!serverId) return;
-    let alive = true;
-    cultApi
-      .configGet(serverId)
-      .then((res) => {
-        if (!alive) return;
-        setActiveWorld(res.active_world || res.properties?.["level-name"] || null);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [serverId]);
-
   if (!detail?.server) return null;
-
   const { server, join, mod_count } = detail;
-
-  const infoRows: Array<[string, ReactNode]> = [
-    ["Type", server.loader || "—"],
-    ["Version", server.minecraft_version || "—"],
-    ["World", activeWorld ? <span className="font-mono">{activeWorld}</span> : "—"],
-    ["Mods", mod_count ?? "—"],
-    ["Auto-start", server.auto_start ? "yes" : "no"],
-    ["Crash restart", server.auto_restart ? "yes" : "no"],
-    [
-      "Path",
-      <span key="path" className="break-all font-mono text-[12px] text-text-dim">
-        {server.path}
-      </span>,
-    ],
-    [
-      "ID",
-      <span key="id" className="font-mono text-[12px]">
-        {server.server_id}
-      </span>,
-    ],
-  ];
-
   const players = detail.players || [];
 
   return (
-    <div className="cf-spatial-stage space-y-4">
-      <div className="cf-spatial-hero grid gap-3 lg:grid-cols-[1.25fr_0.85fr]">
-        <div className="grid gap-3 sm:grid-cols-3">
-          <MeterCard
-            label="Host CPU"
-            value={metrics.cpu_percent != null ? `${Math.round(metrics.cpu_percent)}%` : "—"}
-            percent={metrics.cpu_percent}
+    <div className="grid items-start gap-5 min-[1200px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="min-w-0 space-y-5">
+        <Panel
+          title="Console"
+          meta="last 120 lines"
+          flush
+          actions={
+            <Link to={`/servers/${serverId}/console`} className="text-[12px] font-medium !text-fg-3 hover:!text-fg">
+              Open console
+            </Link>
+          }
+        >
+          <div className="flex h-[340px] flex-col p-3">
+            <ConsoleLog lines={lines} empty={consoleLoaded ? "No output yet. Start the server to see its log." : "Loading…"} />
+            <div className="mt-3">
+              <ConsoleInput value={cmd} onChange={setCmd} onSubmit={sendCmd} />
+            </div>
+          </div>
+        </Panel>
+
+        <Panel
+          title="Players online"
+          meta={players.length ? String(players.length) : undefined}
+          flush
+          actions={
+            <Link to={`/servers/${serverId}/admin`} className="text-[12px] font-medium !text-fg-3 hover:!text-fg">
+              Manage
+            </Link>
+          }
+        >
+          <DataTable<LivePlayer>
+            bare
+            label="Players"
+            rows={players}
+            rowKey={(p) => p.minecraft_uuid || p.uuid || p.minecraft_name || p.name || "?"}
+            empty={{ title: "Nobody online", body: "Players show here while the server runs." }}
+            columns={[
+              { id: "name", header: "Player", sort: (p) => p.minecraft_name || p.name, cell: (p) => <span className="font-medium text-fg">{p.minecraft_name || p.name || "?"}</span> },
+              { id: "uuid", header: "UUID", cell: (p) => <CopyText value={p.minecraft_uuid || p.uuid || ""} /> },
+              { id: "joined", header: "Joined", width: 120, align: "right", sort: (p) => p.joined_at, cell: (p) => <RelTime at={p.joined_at} /> },
+            ]}
           />
-          <MeterCard
-            label="Host RAM"
-            value={metrics.memory_percent != null ? `${Math.round(metrics.memory_percent)}%` : "—"}
-            sub={
-              metrics.memory_used_gb != null
-                ? `${metrics.memory_used_gb} / ${metrics.memory_total_gb} GB`
-                : undefined
-            }
-            percent={metrics.memory_percent}
-          />
-          <MeterCard
-            label="Disk"
-            value={metrics.disk_percent != null ? `${Math.round(metrics.disk_percent)}%` : "—"}
-            percent={metrics.disk_percent}
-          />
-        </div>
-        <JoinCard
-          join={join}
-          port={server.port}
-          onCopied={(ok) => setFlash({ msg: ok ? "Address copied" : "Copy failed", ok })}
-        />
+        </Panel>
       </div>
 
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(200px,0.7fr)_minmax(240px,0.9fr)_minmax(0,1.4fr)]">
-        <div className="cf-panel cf-spatial-rail min-w-0 p-4">
-          <h2 className="m-0 text-[13px] font-medium">Players</h2>
-          <p className="m-0 mt-1 text-[11px] text-muted">Live roster</p>
-          {!players.length ? (
-            <p className="mt-3 text-[12px] text-muted">None online</p>
-          ) : (
-            <ul className="mt-3 m-0 list-none space-y-1.5 p-0">
-              {players.map((p) => {
-                const name = p.minecraft_name || p.name || "?";
-                return (
-                  <li
-                    key={name}
-                    className="rounded-md border border-border/80 bg-card-2/30 px-2 py-1.5 text-[12px]"
-                  >
-                    <span className="font-medium">{name}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <Link
-            to={`/servers/${serverId}/admin`}
-            className="mt-3 inline-block text-[12px] text-text-dim hover:text-neon"
-          >
-            Manage →
-          </Link>
-        </div>
-
-        <div className="cf-panel min-w-0 p-5">
-          <h2 className="m-0 text-[13px] font-medium">Server information</h2>
-          <dl className="mt-3 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-[13px]">
-            {infoRows.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="self-start text-muted">{label}</dt>
-                <dd className="m-0 min-w-0 text-text">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button href={`/panel/servers/${serverId}/config`}>Config</Button>
-            <Button href={`/panel/servers/${serverId}/mod-config`}>Mod cfg</Button>
-            <Button href={`/panel/servers/${serverId}/tuner`}>Tuner</Button>
-            <Button href={`/panel/servers/${serverId}/mods`}>Mods</Button>
+      <div className="space-y-5">
+        <JoinCard join={join} port={server.port} onCopied={(ok) => setFlash({ msg: ok ? "Address copied" : "Copy failed", ok })} />
+        <Panel title="Details">
+          <KeyValues
+            rows={[
+              ["Loader", server.loader || "—"],
+              ["Minecraft", server.minecraft_version || "—"],
+              ["World", activeWorld ? <span className="font-mono text-[11.5px]">{activeWorld}</span> : "—"],
+              ["Mods", mod_count ?? "—"],
+              ["Start with agent", server.auto_start ? "Yes" : "No"],
+              ["Restart on crash", server.auto_restart ? "Yes" : "No"],
+              ["Folder", <span className="select-text break-all font-mono text-[11px] text-fg-2">{server.path}</span>],
+            ]}
+          />
+        </Panel>
+        <Panel title="Host load">
+          <div className="space-y-3">
+            <HostRow label="CPU" value={metrics.cpu_percent} />
+            <HostRow label="Memory" value={metrics.memory_percent} sub={metrics.memory_used_gb != null ? `${metrics.memory_used_gb} / ${metrics.memory_total_gb} GB` : undefined} />
+            <HostRow label="Disk" value={metrics.disk_percent} />
           </div>
-        </div>
-
-        <div className="cf-panel cf-spatial-console flex h-[360px] min-w-0 flex-col overflow-hidden p-5">
-          <div className="flex shrink-0 items-center justify-between gap-2">
-            <h2 className="m-0 text-[13px] font-medium">Console dock</h2>
-            <Link
-              to={`/servers/${serverId}/console`}
-              className="text-[12px] text-text-dim hover:text-neon"
-            >
-              Full terminal
-            </Link>
-          </div>
-          <ConsoleLog ref={consoleRef} lines={lines} className="mt-3" />
-          <div className="mt-3">
-            <ConsoleInput value={cmd} onChange={setCmd} onSubmit={sendCmd} />
-          </div>
-        </div>
+        </Panel>
       </div>
     </div>
   );

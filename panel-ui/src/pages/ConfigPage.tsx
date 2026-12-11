@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
 import { Button } from "../components/Button";
+import { SaveBar } from "../components/kit";
 import { SimpleMarkdown } from "../components/SimpleMarkdown";
 import type { ServerOutlet } from "../layouts/ServerLayout";
 import { cultApi, humanizeError, type WorldItem } from "../lib/api";
@@ -514,7 +515,7 @@ export function ConfigPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="m-0 text-[15px] font-semibold">Server settings</h2>
+          <h2 className="m-0 text-[13.5px] font-semibold">server.properties</h2>
           <p className="m-0 mt-0.5 text-[12px] text-muted">
             Active world:{" "}
             <span className="font-mono text-text">{activeWorld}</span>
@@ -524,14 +525,8 @@ export function ConfigPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" disabled={!dirtyKeys.length || saving} onClick={resetDraft}>
-            Reset
-          </Button>
           <Button variant="ghost" onClick={() => setShowRaw((v) => !v)}>
-            {showRaw ? "Hide raw" : "Advanced raw"}
-          </Button>
-          <Button variant="primary" disabled={saving || !dirtyKeys.length} onClick={saveGui}>
-            Save changes
+            {showRaw ? "Hide raw file" : "Edit raw file"}
           </Button>
         </div>
       </div>
@@ -563,7 +558,7 @@ export function ConfigPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-[13px] font-medium">{w.name}</span>
                       {selected && (
-                        <span className="text-[10px] uppercase tracking-wide text-neon">active</span>
+                        <span className="text-[10px] text-neon">active</span>
                       )}
                     </div>
                     <div className="mt-1 text-[11px] text-muted">
@@ -664,6 +659,7 @@ export function ConfigPage() {
           />
         </section>
       )}
+      <SaveBar dirty={dirtyKeys.length > 0} saving={saving} onDiscard={resetDraft} onSave={saveGui} label={`${dirtyKeys.length} unsaved setting${dirtyKeys.length === 1 ? "" : "s"}`} />
     </div>
   );
 }

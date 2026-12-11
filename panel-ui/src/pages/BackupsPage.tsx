@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
+import { Archive } from "lucide-react";
 import { Button } from "../components/Button";
+import { DataTable } from "../components/DataTable";
+import { RelTime, Toolbar } from "../components/kit";
 import type { ServerOutlet } from "../layouts/ServerLayout";
 import { cultApi, humanizeError, type BackupItem } from "../lib/api";
 
-function fmtSize(n?: number) {
+export function fmtSize(n?: number | null) {
   if (n == null) return "—";
-  if (n > 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  if (n > 1024) return `${Math.round(n / 1024)} KB`;
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;
 }
 
@@ -16,28 +20,25 @@ export function BackupsPage() {
   const { setFlash } = useOutletContext<ServerOutlet>();
   const [items, setItems] = useState<BackupItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await cultApi.backups(serverId);
-    setItems(res.backups || []);
+    setLoading(true);
+    try {
+      const res = await cultApi.backups(serverId);
+      setItems(res.backups || []);
+      setError(null);
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setLoading(false);
+    }
   }, [serverId]);
 
   useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        await load();
-      } catch (e) {
-        if (alive) setFlash({ msg: humanizeError(e), ok: false });
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [load, setFlash]);
+    load();
+  }, [load]);
 
   async function create() {
     setBusy(true);
@@ -52,48 +53,35 @@ export function BackupsPage() {
     }
   }
 
+  const total = items.reduce((n, b) => n + (b.size || 0), 0);
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="m-0 text-[13px] font-semibold">Backups</h2>
-          <p className="m-0 mt-0.5 text-[12px] text-muted">Zip snapshots of this server folder.</p>
-        </div>
-        <Button variant="primary" disabled={busy} onClick={create}>
+    <div className="space-y-3">
+      <Toolbar>
+        <span className="text-[12.5px] text-fg-3">
+          Zip snapshots of the server folder{items.length ? ` · ${items.length} kept · ${fmtSize(total)}` : ""}
+        </span>
+        <div className="flex-1" />
+        <Button variant="primary" icon={<Archive />} loading={busy} onClick={create}>
           Create backup
         </Button>
-      </div>
-
-      {loading ? (
-        <p className="text-text-dim">Loading…</p>
-      ) : !items.length ? (
-        <div className="cf-panel px-6 py-10 text-center text-[13px] text-text-dim">
-          No backups yet. Create one before making risky changes.
-        </div>
-      ) : (
-        <div className="cf-panel overflow-hidden">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead className="border-b border-border bg-card-2/50 text-[11px] uppercase tracking-wider text-muted">
-              <tr>
-                <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Size</th>
-                <th className="px-4 py-3 font-medium">Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((b) => (
-                <tr key={b.path} className="border-t border-border/80">
-                  <td className="px-4 py-3 font-medium">{b.name}</td>
-                  <td className="px-4 py-3 tabular-nums text-text-dim">{fmtSize(b.size)}</td>
-                  <td className="px-4 py-3 font-mono text-[12px] text-muted">
-                    {b.mtime ? new Date(b.mtime).toLocaleString() : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      </Toolbar>
+      <DataTable<BackupItem>
+        label="Backups"
+        rows={items}
+        loading={loading}
+        error={error}
+        onRetry={load}
+        rowKey={(b) => b.path || b.name}
+        defaultSort={{ id: "mtime", dir: "desc" }}
+        empty={{ title: "No backups yet", body: "Create one before risky changes like mod updates or world edits." }}
+        columns={[
+          { id: "name", header: "Archive", sort: (b) => b.name, cell: (b) => <span className="font-mono text-[11.5px] text-fg">{b.name}</span> },
+          { id: "size", header: "Size", width: 110, align: "right", sort: (b) => b.size ?? 0, cell: (b) => <span className="tabular">{fmtSize(b.size)}</span> },
+          { id: "mtime", header: "Created", width: 140, align: "right", sort: (b) => (b.mtime ? Date.parse(b.mtime) || Number(b.mtime) : 0), cell: (b) => <RelTime at={b.mtime && /^\d+(\.\d+)?$/.test(String(b.mtime)) ? Number(b.mtime) : b.mtime} /> },
+          { id: "path", header: "Location", cell: (b) => <span className="select-text truncate font-mono text-[11px] text-fg-3" title={b.path}>{b.path}</span> },
+        ]}
+      />
     </div>
   );
 }

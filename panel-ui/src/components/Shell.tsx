@@ -1,104 +1,80 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, Outlet, useMatch } from "react-router-dom";
+/**
+ * Panel shell in the launcher's admin layout: a fixed sidebar with grouped
+ * sections and counts, a 48px top bar with breadcrumbs and host load, and a
+ * scrolling content column. Flash messages show as a toast, bottom right.
+ */
+import { useEffect, useState, type ComponentType } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Boxes, Cloud, Cpu, FileStack, LayoutDashboard, MemoryStick, Network, Plus, Server, Settings2, X } from "lucide-react";
 import { cultApi, flatMetrics, normalizeState } from "../lib/api";
+import { cn } from "../lib/cn";
 import { useFleet } from "../hooks/useFleet";
-import { isRunning } from "../lib/servers";
-import { ScopeBadge } from "./ScopeBadge";
-import { IconBuilds, IconCloud, IconGrid, IconNetwork, IconProfiles, IconServer, IconSystem } from "./Icons";
-import { StatusDot } from "./Status";
+import { isCrashed, isRunning, SERVER_TABS } from "../lib/servers";
+import { DOT, type KitTone } from "./kit";
+import { stateTone } from "./Status";
 
-function SideNav({
-  to,
-  external,
-  end,
-  icon,
-  children,
-}: {
-  to: string;
-  external?: boolean;
-  end?: boolean;
-  icon: ReactNode;
-  children: ReactNode;
-}) {
-  const base =
-    "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors w-full";
+type Item = { to: string; label: string; Icon: ComponentType<{ className?: string }>; count?: string | number | null; tone?: KitTone; end?: boolean };
 
-  if (external) {
-    return (
-      <a href={to} className={`${base} text-text-dim hover:bg-card-2 hover:text-text`}>
-        <span className="text-muted">{icon}</span>
-        <span className="flex-1 text-left">{children}</span>
-      </a>
-    );
-  }
-
+function SideLink({ to, label, Icon, count, tone, end }: Item) {
   return (
     <NavLink
       to={to}
       end={end}
       className={({ isActive }) =>
-        [
-          base,
-          isActive
-            ? "bg-card-2 text-text ring-1 ring-border"
-            : "text-text-dim hover:bg-card-2/70 hover:text-text",
-        ].join(" ")
+        cn(
+          "group relative flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors",
+          isActive ? "bg-white/[0.07] font-medium !text-fg" : "!text-fg-2 hover:bg-white/[0.035] hover:!text-fg",
+        )
       }
     >
       {({ isActive }) => (
         <>
-          <span className={isActive ? "text-neon" : "text-muted"}>{icon}</span>
-          <span className="flex flex-1 items-center gap-2 text-left">{children}</span>
+          {isActive && <span className="absolute inset-y-2 -left-2 w-[2px] rounded-r bg-accent" />}
+          <Icon className={cn("size-[15px] shrink-0", isActive ? "text-fg" : "text-fg-3 group-hover:text-fg-2")} />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {count != null && count !== 0 && <span className={cn("font-mono text-[11px] tabular", tone === "bad" ? "text-bad" : tone === "ok" ? "text-ok" : "text-fg-3")}>{count}</span>}
         </>
       )}
     </NavLink>
   );
 }
 
-function NavGroup({ label, children }: { label: string; children: ReactNode }) {
+function Group({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="mb-4">
-      <p className="mb-1 px-2.5 text-[11px] font-medium uppercase tracking-wider text-muted">
-        {label}
-      </p>
-      <div className="flex flex-col gap-0.5">{children}</div>
+    <div className="mt-3.5">
+      <div className="mb-1 px-2 text-[11px] font-medium text-fg-4">{label}</div>
+      <div className="space-y-px">{children}</div>
     </div>
   );
 }
 
+const SECTION_LABELS: Record<string, string> = {
+  dashboard: "Dashboard",
+  servers: "Servers",
+  network: "Network",
+  builds: "Builds",
+  system: "System",
+  cloud: "Cloud link",
+  profiles: "Config profiles",
+};
+
 export function Shell() {
-  const matchNested = useMatch({ path: "/servers/:serverId/*", end: false });
-  const matchExact = useMatch("/servers/:serverId");
-  const serverId = matchNested?.params.serverId || matchExact?.params.serverId;
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { pathname } = useLocation();
   const { rows } = useFleet(12000);
-  const [host, setHost] = useState({
-    name: "node",
-    status: "…",
-    cpu: null as number | null,
-    mem: null as number | null,
-  });
+  const [host, setHost] = useState({ name: "", status: "", cpu: null as number | null, mem: null as number | null, reachable: true });
   const [flash, setFlash] = useState<{ msg: string; ok: boolean } | null>(null);
 
   useEffect(() => {
     let alive = true;
     async function refresh() {
       try {
-        const [s, metricsRaw] = await Promise.all([
-          cultApi.status(),
-          cultApi.metrics().catch(() => null),
-        ]);
+        const [s, metricsRaw] = await Promise.all([cultApi.status(), cultApi.metrics().catch(() => null)]);
         if (!alive) return;
         const id = (s.identity as Record<string, unknown>) || {};
         const m = flatMetrics(metricsRaw);
-        setHost({
-          name: String(id.display_name || "node"),
-          status: normalizeState(id.status || "?"),
-          cpu: m.cpu_percent ?? null,
-          mem: m.memory_percent ?? null,
-        });
+        setHost({ name: String(id.display_name || id.node_id || "This node"), status: normalizeState(id.status || "unknown"), cpu: m.cpu_percent ?? null, mem: m.memory_percent ?? null, reachable: true });
       } catch {
-        if (alive) setHost((h) => ({ ...h, status: "offline" }));
+        if (alive) setHost((h) => ({ ...h, reachable: false }));
       }
     }
     refresh();
@@ -111,166 +87,150 @@ export function Shell() {
 
   useEffect(() => {
     if (!flash) return;
-    const t = setTimeout(() => setFlash(null), 2800);
+    const t = setTimeout(() => setFlash(null), flash.ok ? 3200 : 6000);
     return () => clearTimeout(t);
   }, [flash]);
 
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [serverId]);
+  const online = rows.filter((r) => isRunning(r.status.state)).length;
+  const crashed = rows.filter((r) => isCrashed(r.status.state)).length;
+  const registered = ["online", "registered", "active"].includes(host.status);
+  const nodeTone: KitTone = !host.reachable ? "bad" : registered ? "ok" : "warn";
+  const nodeLabel = !host.reachable ? "Agent unreachable" : registered ? "Linked to CultForge" : host.status === "unknown" ? "Checking…" : "Local only";
 
-  const online =
-    host.status === "online" || host.status === "registered" || host.status === "active";
-  const onlineCount = rows.filter((r) => isRunning(r.status.state)).length;
+  // Breadcrumbs from the route: section, then server name and tab.
+  const parts = pathname.split("/").filter(Boolean);
+  const crumbs: { label: string; to?: string }[] = [];
+  if (parts[0]) crumbs.push({ label: SECTION_LABELS[parts[0]] ?? parts[0], to: `/${parts[0]}` });
+  if (parts[0] === "servers" && parts[1]) {
+    if (parts[1] === "new") crumbs.push({ label: "New server" });
+    else {
+      const name = rows.find((r) => r.server.server_id === parts[1])?.server.name ?? parts[1];
+      crumbs.push({ label: name, to: `/servers/${parts[1]}` });
+      const tab = SERVER_TABS.find((t) => t.id === (parts[2] ?? "overview"));
+      crumbs.push({ label: tab?.label ?? parts[2] });
+    }
+  }
 
   return (
-    <div className="flex min-h-full bg-oled">
-      <button
-        type="button"
-        className="fixed left-3 top-3 z-50 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-text-dim shadow-sm lg:hidden"
-        onClick={() => setMenuOpen((v) => !v)}
-      >
-        Menu
-      </button>
-      {menuOpen && (
-        <button
-          type="button"
-          className="fixed inset-0 z-30 bg-black/70 lg:hidden"
-          aria-label="Close menu"
-          onClick={() => setMenuOpen(false)}
-        />
-      )}
-
-      <aside
-        className={[
-          "z-40 flex w-[240px] shrink-0 flex-col border-r border-border bg-oled-elev",
-          "fixed inset-y-0 left-0 lg:static lg:translate-x-0",
-          menuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
-        ].join(" ")}
-      >
-        <div className="flex h-14 items-center gap-2.5 border-b border-border px-4">
-          <Link to="/dashboard" className="flex items-center gap-2.5 text-text hover:text-text">
-            <img src="/static/img/logo-disc.png" alt="" className="h-6 w-6 object-contain" />
-            <span className="text-[15px] font-semibold tracking-tight">
-              Cult<span className="text-neon">Forge</span>
+    <div className="flex h-full min-h-0 bg-void">
+      <nav aria-label="Panel" className="flex w-[232px] shrink-0 flex-col border-r border-line bg-ink-1">
+        <Link to="/dashboard" className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3.5 !text-fg">
+          <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-md border border-line-2 bg-ink-3">
+            <img src="/static/img/logo-disc.png" alt="" className="size-4 object-contain" />
+          </span>
+          <span className="min-w-0 leading-tight">
+            <span className="block truncate text-[13px] font-semibold">CultAgent</span>
+            <span className="block truncate text-[11px] text-fg-3">{host.name || "Local panel"}</span>
+          </span>
+        </Link>
+        <div className="border-b border-line px-2 py-2">
+          <Link to="/cloud" className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-white/[0.035]">
+            <span className={cn("size-2 shrink-0 rounded-full", DOT[nodeTone])} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[12px] font-medium text-fg">{nodeLabel}</span>
+              <span className="block truncate text-[11px] text-fg-3">
+                {rows.length ? `${online} of ${rows.length} servers online` : "No servers yet"}
+              </span>
             </span>
           </Link>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3">
-          <NavGroup label="Operations">
-            <SideNav to="/dashboard" end icon={<IconGrid size={16} />}>
-              Dashboard
-            </SideNav>
-            <SideNav to="/servers" end icon={<IconServer size={16} />}>
-              Servers
-              {rows.length > 0 && (
-                <span className="ml-auto rounded bg-card-2 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted">
-                  {onlineCount}/{rows.length}
-                </span>
-              )}
-            </SideNav>
-          </NavGroup>
-          <NavGroup label="Infrastructure">
-            <SideNav to="/network" icon={<IconNetwork size={16} />}>
-              Network
-            </SideNav>
-            <SideNav to="/builds" icon={<IconBuilds size={16} />}>
-              Builds
-            </SideNav>
-            <SideNav to="/system" icon={<IconSystem size={16} />}>
-              System
-            </SideNav>
-            <SideNav to="/cloud" icon={<IconCloud size={16} />}>
-              Cloud
-            </SideNav>
-            <SideNav to="/profiles" icon={<IconProfiles size={16} />}>
-              Profiles
-            </SideNav>
-          </NavGroup>
-
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          <Group label="Monitor">
+            <SideLink to="/dashboard" label="Dashboard" Icon={LayoutDashboard} end />
+            <SideLink to="/servers" label="Servers" Icon={Server} end count={crashed ? `${crashed} crashed` : rows.length ? `${online}/${rows.length}` : null} tone={crashed ? "bad" : undefined} />
+          </Group>
           {rows.length > 0 && (
-            <NavGroup label="Fleet">
-              {rows.slice(0, 10).map(({ server, status }) => (
+            <Group label="Fleet">
+              {rows.slice(0, 8).map(({ server, status }) => (
                 <NavLink
                   key={server.server_id}
                   to={`/servers/${server.server_id}`}
-                  className={({ isActive }) =>
-                    [
-                      "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
-                      isActive
-                        ? "bg-card-2 text-text ring-1 ring-border"
-                        : "text-text-dim hover:bg-card-2/70 hover:text-text",
-                    ].join(" ")
-                  }
+                  className={({ isActive }) => cn("flex h-8 items-center gap-2.5 rounded-md px-2 text-[13px] transition-colors", isActive ? "bg-white/[0.07] font-medium !text-fg" : "!text-fg-2 hover:bg-white/[0.035] hover:!text-fg")}
                 >
-                  <StatusDot state={status.state} />
+                  <span className="grid size-[15px] shrink-0 place-items-center">
+                    <span className={cn("size-1.5 rounded-full", DOT[stateTone(status.state)])} />
+                  </span>
                   <span className="min-w-0 flex-1 truncate">{server.name}</span>
-                  <ScopeBadge server={server} className="hidden xl:inline-flex" />
+                  {status.players ? <span className="font-mono text-[11px] text-fg-3 tabular">{status.players}</span> : null}
                 </NavLink>
               ))}
-            </NavGroup>
+              {rows.length > 8 && <SideLink to="/servers" label={`All ${rows.length} servers`} Icon={Server} end />}
+            </Group>
           )}
-        </nav>
-
-        <div className="border-t border-border p-3">
-          <Link
-            to="/servers/new"
-            className="flex items-center justify-center rounded-md bg-neon/90 px-3 py-2 text-[13px] font-semibold text-black transition hover:bg-neon"
-          >
+          <Group label="Host">
+            <SideLink to="/network" label="Network" Icon={Network} />
+            <SideLink to="/builds" label="Builds" Icon={Boxes} />
+            <SideLink to="/profiles" label="Config profiles" Icon={FileStack} />
+          </Group>
+          <Group label="Agent">
+            <SideLink to="/cloud" label="Cloud link" Icon={Cloud} />
+            <SideLink to="/system" label="System" Icon={Settings2} />
+          </Group>
+        </div>
+        <div className="border-t border-line p-2">
+          <Link to="/servers/new" className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-line bg-ink-3 text-[12.5px] font-medium !text-fg transition-colors hover:border-line-2 hover:bg-ink-4">
+            <Plus className="size-3.5" />
             New server
           </Link>
         </div>
-      </aside>
+      </nav>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-4 border-b border-border bg-oled-elev/90 px-4 backdrop-blur-sm lg:px-6">
-          <div className="flex min-w-0 items-center gap-2 text-[13px]">
-            <span
-              className={[
-                "inline-flex h-2 w-2 shrink-0 rounded-full",
-                online ? "bg-ok" : "bg-danger",
-              ].join(" ")}
-              title={host.status}
-            />
-            <span className="truncate font-medium text-text">{host.name}</span>
-            <span className="hidden text-muted sm:inline">· {host.status}</span>
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-void px-4">
+          <div className="flex min-w-0 items-center gap-1.5 text-[12.5px]">
+            {crumbs.map((c, i) => {
+              const last = i === crumbs.length - 1;
+              return (
+                <span key={`${c.label}-${i}`} className="flex min-w-0 items-center gap-1.5">
+                  {i > 0 && <span className="text-fg-4">/</span>}
+                  {c.to && !last ? (
+                    <Link to={c.to} className="truncate !text-fg-3 hover:!text-fg">
+                      {c.label}
+                    </Link>
+                  ) : (
+                    <span className={cn("truncate", last ? "font-medium text-fg" : "text-fg-3")}>{c.label}</span>
+                  )}
+                </span>
+              );
+            })}
           </div>
-          <div className="ml-auto flex items-center gap-4 font-mono text-[12px] text-muted">
+          <div className="flex-1" />
+          <div className="flex items-center gap-4 text-[12px] text-fg-3">
             {host.cpu != null && (
-              <span className="hidden sm:inline">
-                CPU <span className="text-text-dim">{Math.round(host.cpu)}%</span>
+              <span className="flex items-center gap-1.5" title="Host CPU">
+                <Cpu className="size-3.5" />
+                <span className="font-mono text-fg-2 tabular">{Math.round(host.cpu)}%</span>
               </span>
             )}
             {host.mem != null && (
-              <span className="hidden sm:inline">
-                MEM <span className="text-text-dim">{Math.round(host.mem)}%</span>
+              <span className="flex items-center gap-1.5" title="Host memory">
+                <MemoryStick className="size-3.5" />
+                <span className="font-mono text-fg-2 tabular">{Math.round(host.mem)}%</span>
               </span>
             )}
-            <span className="rounded-md border border-border bg-card px-2 py-1 text-[11px] uppercase tracking-wide">
-              Live
+            <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line px-2.5">
+              <span className={cn("size-1.5 rounded-full", host.reachable ? "bg-ok" : "bg-bad")} />
+              <span className="font-medium text-fg-2">{host.reachable ? "Local" : "Offline"}</span>
             </span>
           </div>
         </header>
 
-        <main className="cf-spatial-shell min-h-0 flex-1 overflow-auto px-4 py-5 lg:px-8 lg:py-7">
-          <div className="mx-auto max-w-[1180px]">
-            {flash && (
-              <div
-                className={[
-                  "mb-5 rounded-md border px-3.5 py-2.5 text-[13px]",
-                  flash.ok
-                    ? "border-ok/30 bg-ok/10 text-ok"
-                    : "border-danger/30 bg-danger/10 text-danger",
-                ].join(" ")}
-                role="status"
-              >
-                {flash.msg}
-              </div>
-            )}
+        <main className="relative min-h-0 flex-1 overflow-y-auto">
+          <div className="min-h-full px-6 py-5 pb-16">
             <Outlet context={{ setFlash }} />
           </div>
         </main>
+
+        {flash && (
+          <div role="status" className={cn("absolute bottom-4 right-4 z-40 flex max-w-[420px] items-start gap-2.5 rounded-lg border bg-ink-3 py-2.5 pl-3.5 pr-2 text-[12.5px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]", flash.ok ? "border-line-2" : "border-bad/40")}>
+            <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", flash.ok ? "bg-ok" : "bg-bad")} />
+            <span className="min-w-0 flex-1 break-words text-fg">{flash.msg}</span>
+            <button type="button" aria-label="Dismiss" onClick={() => setFlash(null)} className="grid size-5 shrink-0 place-items-center rounded text-fg-3 hover:bg-white/[0.06] hover:text-fg">
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

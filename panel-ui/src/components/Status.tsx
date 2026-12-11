@@ -1,49 +1,30 @@
 import { normalizeState } from "../lib/api";
+import { cn } from "../lib/cn";
+import { DOT, StatusPill, type KitTone } from "./kit";
+
+export function stateTone(state: unknown): KitTone {
+  const s = normalizeState(state);
+  if (s === "running" || s === "online") return "ok";
+  if (s === "starting" || s === "stopping" || s === "installing") return "warn";
+  if (s === "crashed" || s === "error") return "bad";
+  return "neutral";
+}
+
+export function stateLabel(state: unknown): string {
+  const s = normalizeState(state);
+  if (s === "running" || s === "online") return "Online";
+  return s ? s[0].toUpperCase() + s.slice(1) : "Unknown";
+}
 
 export function StatusDot({ state }: { state: string }) {
-  const s = normalizeState(state);
-  const on = s === "running" || s === "online" || s === "starting";
-  const err = s === "crashed";
-  return (
-    <span
-      className={[
-        "inline-block h-2 w-2 shrink-0 rounded-full",
-        on ? "bg-ok" : "",
-        err ? "bg-danger" : "",
-        !on && !err ? "bg-muted" : "",
-      ].join(" ")}
-    />
-  );
+  return <span className={cn("inline-block size-2 shrink-0 rounded-full", DOT[stateTone(state)])} />;
 }
 
 export function StatusLabel({ state }: { state: string }) {
-  const s = normalizeState(state);
-  const running = s === "running" || s === "online";
-  return (
-    <strong className={running ? "text-ok" : s === "crashed" ? "text-danger" : "text-text"}>
-      {running ? "Online" : s}
-    </strong>
-  );
+  const tone = stateTone(state);
+  return <strong className={tone === "ok" ? "text-ok" : tone === "bad" ? "text-bad" : "text-fg"}>{stateLabel(state)}</strong>;
 }
 
 export function StatusChip({ state }: { state: string }) {
-  const s = normalizeState(state);
-  const running = s === "running" || s === "online" || s === "starting";
-  const crashed = s === "crashed";
-  const label = running ? (s === "starting" ? "starting" : "online") : s;
-  return (
-    <span
-      className={[
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium capitalize",
-        running
-          ? "border-ok/25 bg-ok/10 text-ok"
-          : crashed
-            ? "border-danger/25 bg-danger/10 text-danger"
-            : "border-border bg-card-2 text-text-dim",
-      ].join(" ")}
-    >
-      <StatusDot state={s} />
-      {label}
-    </span>
-  );
+  return <StatusPill tone={stateTone(state)}>{stateLabel(state)}</StatusPill>;
 }

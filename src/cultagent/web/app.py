@@ -8,11 +8,17 @@ import socket
 from pathlib import Path
 from typing import Any
 
+from cultagent import __version__
 from cultagent.app import CultAgentApp
 from cultagent.files import FileManager
 from cultagent.servers.install import SERVER_LOADERS
 from cultagent.web import STATIC_DIR, TEMPLATES_DIR
-from cultagent.web.security import LOCAL_PANEL_ACTOR, LocalOriginGuard, allowed_hosts_for_port
+from cultagent.web.security import (
+    LOCAL_PANEL_ACTOR,
+    LocalOriginGuard,
+    PanelFrameHeaders,
+    allowed_hosts_for_port,
+)
 
 logger = logging.getLogger("cultagent.web")
 
@@ -181,8 +187,10 @@ def create_web_app(agent: CultAgentApp):
 
     # --- Pages ---
 
-    async def root(_: Request) -> RedirectResponse:
-        return RedirectResponse("/panel/dashboard")
+    async def root(request: Request) -> RedirectResponse:
+        # Keep ?embed=1&theme=… for the launcher's iframe.
+        query = request.url.query
+        return RedirectResponse("/panel/dashboard" + (f"?{query}" if query else ""))
 
     async def spa_index(_: Request) -> HTMLResponse:
         """Serve the React panel shell (Dashboard / Servers / Network / Builds / Overview)."""
@@ -693,7 +701,9 @@ def create_web_app(agent: CultAgentApp):
         return JSONResponse(agent.visibility.redact_secrets(payload), status_code=status_code)
 
     async def health(_: Request) -> JSONResponse:
-        return _json({"ok": True, "service": "cultagent-local"})
+        return _json(
+            {"ok": True, "service": "cultagent-local", "version": __version__, "panel": "/panel/dashboard"}
+        )
 
     async def api_status(_: Request) -> JSONResponse:
         return _json(agent.public_status())
@@ -1092,6 +1102,50 @@ def create_web_app(agent: CultAgentApp):
             )
         return JSONResponse({"ok": True, "active_world": name, "worlds": worlds, "properties": props})
 
+    async def api_server_settings(request: Request) -> JSONResponse:
+        """Per-server advanced settings (lifecycle, crash handling, Java)."""
+        from cultagent.config.advanced import apply_server_settings, server_settings_payload
+
+        sid = request.path_params["server_id"]
+        record = await agent.servers.get(sid)
+        if record is None:
+            return JSONResponse({"ok": False, "error": "unknown server"}, status_code=404)
+        if request.method == "GET":
+            return JSONResponse(server_settings_payload(record))
+        body = await request.json()
+        try:
+            record, saved = apply_server_settings(record, (body or {}).get("values"))
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        await agent.servers.update_record(record)
+        await agent.audit.record(
+            actor_id=LOCAL_PANEL_ACTOR,
+            resource_id=sid,
+            operation="server.settings.update",
+            extra={"keys": saved},
+        )
+        return JSONResponse({**server_settings_payload(record), "saved": saved})
+
+    async def api_agent_settings(request: Request) -> JSONResponse:
+        """Agent-wide advanced settings stored in config.yaml."""
+        from cultagent.config.advanced import agent_settings_payload, save_agent_settings
+        from cultagent.settings import config_file_path, load_config
+
+        path = agent.config_path or config_file_path()
+        if request.method == "GET":
+            return JSONResponse(agent_settings_payload(load_config(path) if path.is_file() else agent.config, path))
+        body = await request.json()
+        try:
+            result = save_agent_settings(path, (body or {}).get("values"))
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        await agent.audit.record(
+            actor_id=LOCAL_PANEL_ACTOR,
+            operation="agent.settings.update",
+            extra={"keys": result["saved"]},
+        )
+        return JSONResponse({**agent_settings_payload(load_config(path), path), **result})
+
     async def api_server_files(request: Request) -> JSONResponse:
         sid = request.path_params["server_id"]
         record = await agent.servers.get(sid)
@@ -1283,6 +1337,8 @@ def create_web_app(agent: CultAgentApp):
         # SPA-only tabs (no Jinja fallback): deep links and reloads must not 404.
         Route("/panel/servers/{server_id}/mod-config", spa_index),
         Route("/panel/servers/{server_id}/automation", spa_index),
+        Route("/panel/servers/{server_id}/advanced", spa_index),
+        Route("/panel/advanced", spa_index),
         Route("/panel/system", system_page),
         Route("/panel/builds", builds_page),
         Route("/panel/network", network_page),
@@ -1330,6 +1386,12 @@ def create_web_app(agent: CultAgentApp):
             api_server_jvm,
             methods=["GET", "PUT"],
         ),
+        Route(
+            "/v1/servers/{server_id}/settings",
+            api_server_settings,
+            methods=["GET", "PUT"],
+        ),
+        Route("/v1/agent/settings", api_agent_settings, methods=["GET", "PUT"]),
         Route("/v1/servers/{server_id}/files", api_server_files),
         Route(
             "/v1/servers/{server_id}/files/content",
@@ -1357,7 +1419,10 @@ def create_web_app(agent: CultAgentApp):
     allowed = allowed_hosts_for_port(int(agent.config.local.bind_port))
     return Starlette(
         routes=routes,
-        middleware=[Middleware(LocalOriginGuard, allowed_hosts=allowed)],
+        middleware=[
+            Middleware(PanelFrameHeaders),
+            Middleware(LocalOriginGuard, allowed_hosts=allowed),
+        ],
     )
 
 

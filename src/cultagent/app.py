@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import platform
+from pathlib import Path
 from typing import Any
 
 from cultagent import __version__
@@ -48,6 +49,8 @@ class CultAgentApp:
         self.paths = resolve_paths(self.config)
         self.paths.ensure()
         self.debug = debug
+        # Set by create_app; None means "resolve like load_config()" (see config_file_path).
+        self.config_path: Path | None = None
 
         setup_logging(self.config.logging.level, self.paths.log_file, debug=debug)
 
@@ -433,7 +436,9 @@ class CultAgentApp:
 def create_app(config_path: str | None = None, *, debug: bool = False) -> CultAgentApp:
     from pathlib import Path
 
-    from cultagent.settings import load_config
+    from cultagent.settings import config_file_path, load_config
 
     config = load_config(Path(config_path) if config_path else None)
-    return CultAgentApp(config, debug=debug)
+    app = CultAgentApp(config, debug=debug)
+    app.config_path = config_file_path(Path(config_path) if config_path else None)
+    return app

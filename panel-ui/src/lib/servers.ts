@@ -70,6 +70,7 @@ export const SERVER_TABS = [
   { id: "metrics", label: "Metrics", path: (id: string) => `/servers/${id}/metrics` },
   { id: "automation", label: "Automation", path: (id: string) => `/servers/${id}/automation` },
   { id: "admin", label: "Admin", path: (id: string) => `/servers/${id}/admin` },
+  { id: "advanced", label: "Advanced", path: (id: string) => `/servers/${id}/advanced` },
 ] as const;
 
 export type ServerTabId = (typeof SERVER_TABS)[number]["id"];

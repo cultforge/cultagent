@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "../components/Button";
+import { DataTable } from "../components/DataTable";
+import { Callout, EmptyState, Field, Mono, Panel, SaveBar, Switch, Tabs, TextArea, TextInput } from "../components/kit";
 import type { ServerOutlet } from "../layouts/ServerLayout";
 import { cultApi, humanizeError } from "../lib/api";
+import { fmtSize } from "./BackupsPage";
 
-type Field = {
+type ModField = {
   key: string;
   type: string;
   value: unknown;
@@ -17,23 +21,32 @@ export function ModConfigPage() {
   const { serverId = "" } = useParams();
   const { setFlash } = useOutletContext<ServerOutlet>();
   const [files, setFiles] = useState<ConfigFile[]>([]);
+  const [listLoading, setListLoading] = useState(true);
   const [selected, setSelected] = useState("");
-  const [fields, setFields] = useState<Field[]>([]);
+  const [fields, setFields] = useState<ModField[]>([]);
   const [raw, setRaw] = useState("");
+  const [saved, setSaved] = useState<{ raw: string; fields: ModField[] }>({ raw: "", fields: [] });
   const [mode, setMode] = useState<"form" | "raw">("form");
   const [busy, setBusy] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
 
   const loadList = useCallback(async () => {
-    const res = await cultApi.modConfigs(serverId);
-    setFiles(res.files || []);
+    setListLoading(true);
+    try {
+      const res = await cultApi.modConfigs(serverId);
+      setFiles(res.files || []);
+    } finally {
+      setListLoading(false);
+    }
   }, [serverId]);
 
   const loadOne = useCallback(
     async (path: string) => {
       const res = await cultApi.modConfigGet(serverId, path);
+      const nextFields = (res.fields as ModField[]) || [];
       setRaw(res.raw || "");
-      setFields((res.fields as Field[]) || []);
+      setFields(nextFields);
+      setSaved({ raw: res.raw || "", fields: nextFields });
       setParseError(res.parse_error || null);
       setMode(res.fields?.length ? "form" : "raw");
     },
@@ -55,6 +68,13 @@ export function ModConfigPage() {
     return out;
   }, [fields]);
 
+  // Only the active mode is saved, so only its edits count as unsaved.
+  const dirty = !!selected && (mode === "raw" ? raw !== saved.raw : fields !== saved.fields);
+
+  function setValue(key: string, value: unknown) {
+    setFields((prev) => prev.map((x) => (x.key === key ? { ...x, value } : x)));
+  }
+
   async function save() {
     if (!selected) return;
     setBusy(true);
@@ -74,124 +94,102 @@ export function ModConfigPage() {
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[240px_1fr]">
-      <aside className="cf-panel flex max-h-[70vh] flex-col overflow-hidden p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="m-0 text-[13px] font-semibold">Mod configs</h2>
-          <Button variant="ghost" onClick={() => loadList().catch(() => undefined)}>
-            Reload
-          </Button>
-        </div>
-        <p className="m-0 mb-2 text-[11px] text-muted">Files under config/</p>
-        <ul className="m-0 flex-1 list-none overflow-auto p-0">
-          {!files.length && <li className="text-[12px] text-muted">No .toml / .json configs yet.</li>}
-          {files.map((f) => (
-            <li key={f.path}>
-              <button
-                type="button"
-                className={[
-                  "mb-0.5 w-full rounded-md px-2 py-1.5 text-left font-mono text-[12px] transition",
-                  selected === f.path
-                    ? "bg-card-2 text-neon ring-1 ring-border"
-                    : "text-text-dim hover:bg-card-2/60 hover:text-text",
-                ].join(" ")}
-                onClick={() => setSelected(f.path)}
-              >
-                {f.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </aside>
+    <>
+      <div className="grid gap-5 min-[1100px]:grid-cols-[280px_minmax(0,1fr)]">
+        <Panel
+          title="Mod configs"
+          meta="files under config/"
+          flush
+          className="h-fit"
+          actions={
+            <Button size="sm" variant="ghost" icon={<RefreshCw />} onClick={() => loadList().catch(() => undefined)}>
+              Reload
+            </Button>
+          }
+        >
+          <div className="max-h-[70vh] overflow-y-auto">
+            <DataTable<ConfigFile>
+              bare
+              label="Config files"
+              rows={files}
+              loading={listLoading}
+              pageSize={0}
+              rowKey={(f) => f.path}
+              onRowClick={(f) => setSelected(f.path)}
+              rowTone={(f) => (f.path === selected ? "accent" : undefined)}
+              empty={{ title: "No configs yet", body: "No .toml or .json files under config/." }}
+              columns={[
+                { id: "name", header: "File", cell: (f) => <span className={f.path === selected ? "font-mono text-[11.5px] text-fg" : "font-mono text-[11.5px]"} title={f.path}>{f.name}</span> },
+                { id: "size", header: "Size", width: 76, align: "right", cell: (f) => <span className="font-mono text-[11px] text-fg-3 tabular">{fmtSize(f.size)}</span> },
+              ]}
+            />
+          </div>
+        </Panel>
 
-      <section className="cf-panel flex min-h-[420px] flex-col p-4">
-        {!selected ? (
-          <p className="m-0 text-[13px] text-muted">Select a config file to tune options.</p>
-        ) : (
-          <>
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="m-0 font-mono text-[13px] font-semibold">{selected}</h2>
-                {parseError && (
-                  <p className="m-0 mt-1 text-[11px] text-danger">Parse: {parseError} — raw mode</p>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <Button
-                  variant={mode === "form" ? "primary" : "ghost"}
-                  disabled={!fields.length}
-                  onClick={() => setMode("form")}
-                >
-                  Form
-                </Button>
-                <Button variant={mode === "raw" ? "primary" : "ghost"} onClick={() => setMode("raw")}>
-                  Raw
-                </Button>
-                <Button variant="primary" disabled={busy} onClick={save}>
-                  Save
-                </Button>
-              </div>
-            </div>
-
-            {mode === "raw" ? (
-              <textarea
-                className="min-h-[360px] flex-1 rounded-md border border-border bg-oled p-3 font-mono text-[12px] text-text"
-                value={raw}
-                onChange={(e) => setRaw(e.target.value)}
+        <Panel
+          title={selected ? <Mono className="text-fg">{selected}</Mono> : "Options"}
+          meta={selected && fields.length ? `${fields.length} options` : undefined}
+          bodyClassName="flex min-h-[420px] flex-col gap-4"
+        >
+          {!selected ? (
+            <EmptyState className="flex-1 justify-center" title="No file selected" body="Select a config file on the left to tune its options." />
+          ) : (
+            <>
+              {parseError && (
+                <Callout tone="bad" icon={<AlertTriangle />} title="Could not parse this file, so it opens as raw text.">
+                  {parseError}
+                </Callout>
+              )}
+              <Tabs<"form" | "raw">
+                value={mode}
+                onChange={(m) => (m === "raw" || fields.length ? setMode(m) : undefined)}
+                tabs={[
+                  { id: "form", label: "Form", count: fields.length || null },
+                  { id: "raw", label: "Raw" },
+                ]}
               />
-            ) : (
-              <div className="grid max-h-[60vh] gap-3 overflow-auto pr-1">
-                {fields.map((f) => (
-                  <label key={f.key} className="grid gap-1 text-[12px]">
-                    <span className="font-mono text-muted">{f.key}</span>
-                    {f.type === "bool" ? (
-                      <input
-                        type="checkbox"
-                        checked={Boolean(f.value)}
-                        onChange={(e) =>
-                          setFields((prev) =>
-                            prev.map((x) =>
-                              x.key === f.key ? { ...x, value: e.target.checked } : x,
-                            ),
-                          )
-                        }
-                      />
-                    ) : f.type === "number" ? (
-                      <input
-                        type="number"
-                        className="rounded-md border border-border bg-oled px-2 py-1.5 font-mono"
-                        value={Number(f.value)}
-                        onChange={(e) =>
-                          setFields((prev) =>
-                            prev.map((x) =>
-                              x.key === f.key
-                                ? { ...x, value: e.target.value === "" ? 0 : Number(e.target.value) }
-                                : x,
-                            ),
-                          )
-                        }
-                      />
+              {mode === "raw" ? (
+                <TextArea aria-label={`Raw contents of ${selected}`} className="min-h-[380px] flex-1 font-mono text-[12px]" value={raw} onChange={(e) => setRaw(e.target.value)} />
+              ) : (
+                <div className="grid max-h-[60vh] gap-4 overflow-auto pr-1 min-[1400px]:grid-cols-2">
+                  {fields.map((f) =>
+                    f.type === "bool" ? (
+                      <div key={f.key} className="flex items-center justify-between gap-4 rounded-md border border-line bg-ink-1 px-3 py-2">
+                        <Mono className="truncate">{f.key}</Mono>
+                        <Switch label={f.key} checked={Boolean(f.value)} onChange={(v) => setValue(f.key, v)} />
+                      </div>
                     ) : (
-                      <input
-                        type="text"
-                        className="rounded-md border border-border bg-oled px-2 py-1.5 font-mono"
-                        value={String(f.value ?? "")}
-                        onChange={(e) =>
-                          setFields((prev) =>
-                            prev.map((x) =>
-                              x.key === f.key ? { ...x, value: e.target.value } : x,
-                            ),
-                          )
-                        }
-                      />
-                    )}
-                  </label>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-      </section>
-    </div>
+                      <Field key={f.key} label={<Mono>{f.key}</Mono>}>
+                        {f.type === "number" ? (
+                          <TextInput
+                            type="number"
+                            aria-label={f.key}
+                            className="font-mono"
+                            value={Number(f.value)}
+                            onChange={(e) => setValue(f.key, e.target.value === "" ? 0 : Number(e.target.value))}
+                          />
+                        ) : (
+                          <TextInput type="text" aria-label={f.key} className="font-mono" value={String(f.value ?? "")} onChange={(e) => setValue(f.key, e.target.value)} />
+                        )}
+                      </Field>
+                    ),
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </Panel>
+      </div>
+      <SaveBar
+        dirty={dirty}
+        saving={busy}
+        label={`Unsaved ${mode === "raw" ? "raw" : "form"} changes in ${selected}`}
+        onDiscard={() => {
+          setRaw(saved.raw);
+          setFields(saved.fields);
+        }}
+        onSave={save}
+      />
+    </>
   );
 }

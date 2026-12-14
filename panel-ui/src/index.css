@@ -16,20 +16,22 @@
   --color-ink-2: var(--s-2);
   --color-ink-3: var(--s-3);
   --color-ink-4: var(--s-4);
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-2: rgb(255 255 255 / 0.12);
+  --color-line: var(--ln);
+  --color-line-2: var(--ln-2);
+  /* bg-white/[…] hover tints follow the theme (black on light). */
+  --color-white: var(--tint);
 
-  --color-fg: #f3f3f5;
-  --color-fg-2: #a6a6b1;
-  --color-fg-3: #6e6e7a;
-  --color-fg-4: #46464f;
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-fg-4: var(--fg-4);
 
   --color-accent: var(--a);
   --color-accent-ink: var(--a-ink);
-  --color-ok: #3ee08f;
-  --color-warn: #ffb224;
-  --color-bad: #ff4d5e;
-  --color-info: #5aa2ff;
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-info: var(--info);
 
   /* Older panel names, kept as aliases so every page shares the Gen3 palette. */
   --color-oled: var(--s-void);
@@ -37,15 +39,15 @@
   --color-surface: var(--s-1);
   --color-card: var(--s-1);
   --color-card-2: var(--s-3);
-  --color-border: rgb(255 255 255 / 0.07);
-  --color-border-soft: rgb(255 255 255 / 0.14);
+  --color-border: var(--ln);
+  --color-border-soft: var(--ln-2);
   --color-forge: var(--a);
   --color-neon: var(--a);
   --color-neon-dim: color-mix(in oklab, var(--a) 12%, transparent);
-  --color-danger: #ff4d5e;
-  --color-text: #f3f3f5;
-  --color-text-dim: #a6a6b1;
-  --color-muted: #6e6e7a;
+  --color-danger: var(--bad);
+  --color-text: var(--fg);
+  --color-text-dim: var(--fg-2);
+  --color-muted: var(--fg-3);
 }
 
 :root {
@@ -57,6 +59,45 @@
   --s-2: #0c0c0f;
   --s-3: #141418;
   --s-4: #1d1d23;
+  --ln: rgb(255 255 255 / 0.07);
+  --ln-2: rgb(255 255 255 / 0.12);
+  --tint: #fff;
+  --fg: #f3f3f5;
+  --fg-2: #a6a6b1;
+  --fg-3: #6e6e7a;
+  --fg-4: #46464f;
+  --ok: #3ee08f;
+  --warn: #ffb224;
+  --bad: #ff4d5e;
+  --info: #5aa2ff;
+}
+
+/* ?theme=light (launcher embed): same layout, light surfaces, darker status hues for contrast. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --a: #e2561a;
+  --a-ink: #ffffff;
+  --s-void: #f4f4f6;
+  --s-1: #ffffff;
+  --s-2: #f7f7f9;
+  --s-3: #ececf0;
+  --s-4: #e2e2e8;
+  --ln: rgb(0 0 0 / 0.08);
+  --ln-2: rgb(0 0 0 / 0.15);
+  --tint: #000;
+  --fg: #141417;
+  --fg-2: #4b4b55;
+  --fg-3: #6b6b76;
+  --fg-4: #9a9aa4;
+  --ok: #138a52;
+  --warn: #a86200;
+  --bad: #d42a3c;
+  --info: #2f6fd6;
+}
+
+/* Embedded in the launcher: its status tray covers the frame's bottom-right corner. */
+:root[data-embed] .cf-bottom-safe {
+  bottom: 64px;
 }
 
 @layer base {
@@ -99,7 +140,7 @@
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 0.12) transparent;
+    scrollbar-color: var(--ln-2) transparent;
   }
   ::selection {
     background: color-mix(in oklab, var(--a) 45%, transparent);

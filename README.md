@@ -32,6 +32,9 @@ CultForge builds remain the managed recipe source of truth.
 `playit-secret` / `playit-start`). Launches real `playit-cloud/playit-agent`
 with `--secret-path` / `-l` / `--socket-path`. Panel `/panel/network`. See
 `vendor/playit/README.md`. Secrets stay in the agent data dir as `playit.toml`.
+Claiming uses playit's HTTP API directly (`/claim/setup` until approved, then
+`/claim/exchange`), from `cf-agent playit-setup` or the panel's Start claim button;
+pasting a hex secret stays as a fallback.
 
 **Profiles / Chloe / hardening** — `profiles` + panel `/panel/profiles`;
 `sidecar-issue` + `POST /v1/sidecar/command` (Chloe role, no privilege bypass);
@@ -212,7 +215,8 @@ Example schema: [`packaging/latest.example.json`](packaging/latest.example.json)
 - [ ] Create wizard → install + optional start → Overview with join address
 - [ ] Start/Stop from Dashboard Play hero; copy join address
 - [ ] Server rail: Terminal / Files / Config / Backups work
-- [ ] Network → Set up playit → claim wizard → paste secret → start → public/claim shown (secret never displayed)
+- [ ] Network → Download → Start claim → approve on playit.gg → secret stored by itself → tunnel → start (secret never displayed)
+- [ ] Advanced (sidebar) and server Advanced tab: edit, reset to default, save; dangerous fields warn
 - [ ] Advanced nav: Builds, Profiles, Cloud, System still reachable
 ## Tests
 

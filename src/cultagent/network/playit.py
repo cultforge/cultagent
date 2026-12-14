@@ -1,8 +1,11 @@
-"""playit.gg agent — official binary install, secret storage, process supervision.
+"""playit.gg agent: claim, official binary install, secret storage, process supervision.
 
-Managed pin: **v0.17.1** (non-deprecated alongside 1.0.X). The 0.17 CLI includes
-``claim generate|exchange`` and ``reset``; 1.0.x GitHub builds are daemon-only and
-wait for a desktop frontend over IPC.
+Claim (no binary needed): the same HTTP flow as playit-cli ``claim exchange``.
+POST https://api.playit.gg/claim/setup ``{code, agent_type, version}`` until it answers
+``UserAccepted`` (or ``UserRejected``), then /claim/exchange returns ``{secret_key}``,
+stored as ``secret_key = "<hex>"`` in ``<data>/playit/playit.toml``.
+
+Managed binary pin: **v0.17.1** (2.x builds are daemon + desktop-frontend only):
 
   playit --secret_path <playit.toml> -l <playit.log> start
 
@@ -11,11 +14,13 @@ Secret format: hex key, raw or ``secret_key = "…"`` in a ``.toml`` file.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import platform
 import re
+import secrets
 import stat
 import subprocess
 import time
@@ -25,8 +30,11 @@ from typing import Any
 
 import httpx
 
+from cultagent import __short_name__, __version__
 from cultagent.network.playit_api import (
     PlayitApiError,
+    claim_exchange,
+    claim_setup,
     ensure_minecraft_java_tunnel,
     fetch_public_join,
 )
@@ -66,7 +74,6 @@ PLAYIT_SOURCE_URL = "https://github.com/playit-cloud/playit-agent"
 SETUP_CLAIM_URL = CLAIM_URL_PREFIX.rstrip("/")  # base; prefer claim_url_for(code)
 SETUP_CLAIM_WIZARD = SETUP_CLAIM_CODE_PAGE
 
-_CLAIM_RE = re.compile(r"https?://(?:www\.)?playit\.gg/\S*claim\S*", re.I)
 _CLAIM_CODE_RE = re.compile(r"(?<![0-9a-fA-F])([0-9a-f]{10})(?![0-9a-fA-F])")
 _PLY_RE = re.compile(
     r"\b([a-z0-9][-a-z0-9]*\.(?:ply\.gg|playit\.gg|joinmc\.link)(?::\d+)?)\b",
@@ -82,6 +89,44 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\x1b\].*?(?:\x07|\x1b\\)|\x1b.")
 
 _CREATE_NO_WINDOW = 0x08000000
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+# Claim flow (see module docstring). Version text is what playit.gg shows on the claim page.
+CLAIM_VERSION = f"{__short_name__} {__version__}"
+CLAIM_TIMEOUT_S = 600.0
+CLAIM_TIMEOUT_MAX_S = 1800.0
+CLAIM_ACTIVE = frozenset({"starting", "waiting_visit", "waiting_approval", "approved"})
+CLAIM_SETUP_STATES = {
+    "WaitingForUserVisit": "waiting_visit",
+    "WaitingForUser": "waiting_approval",
+    "UserAccepted": "approved",
+    "UserRejected": "rejected",
+}
+# playit `fail` codes from /claim/setup and /claim/exchange -> (state, message)
+CLAIM_FAIL_STATES = {
+    "CodeExpired": ("expired", "The claim code expired before it was approved. Start a new claim."),
+    "CodeNotFound": (
+        "expired",
+        "playit no longer knows this claim code: it was already used or it expired. Start a new claim.",
+    ),
+    "UserRejected": ("rejected", "The claim was rejected on playit.gg. Start a new claim to try again."),
+    "InvalidCode": ("error", "playit refused the claim code as invalid. Start a new claim."),
+    "VersionTextTooLong": ("error", "playit refused the agent version text."),
+}
+CLAIM_MESSAGES = {
+    "idle": "No claim in progress.",
+    "starting": "Registering the claim code with playit.gg…",
+    "waiting_visit": "Open the claim link and sign in to playit.gg.",
+    "waiting_approval": "Approve this agent on the playit.gg claim page.",
+    "approved": "Approved. Fetching the agent secret…",
+    "claimed": "Claimed. The secret is stored on this machine.",
+    "rejected": "The claim was rejected on playit.gg. Start a new claim to try again.",
+    "expired": "The claim code expired. Start a new claim.",
+    "timeout": "Timed out waiting for approval on playit.gg. Start a new claim.",
+    "timeout_offline": "Timed out: playit.gg was unreachable. Check the internet connection and start a new claim.",
+    "offline": "Can't reach playit.gg. Check the internet connection and try again.",
+    "cancelled": "Claim cancelled.",
+    "error": "The claim failed.",
+}
 
 
 def strip_ansi(text: str) -> str:
@@ -396,6 +441,11 @@ class PlayitAgent:
         self._cli_kind: str | None = None
         self._public_join: str | None = None
         self._public_join_checked_at: float = 0.0
+        self._claim: dict[str, Any] = {"state": "idle", "message": CLAIM_MESSAGES["idle"]}
+        self._claim_task: asyncio.Task[dict[str, Any]] | None = None
+        self.claim_poll_s = 2.0
+        # Tests inject an httpx.MockTransport here.
+        self.http_transport: httpx.AsyncBaseTransport | None = None
 
         state = self.load_state()
         if isinstance(state.get("pid"), int):
@@ -572,25 +622,171 @@ class PlayitAgent:
             "platform": profile,
         }
 
-    def generate_claim_code(self) -> dict[str, str]:
-        binary = self.binary_path()
-        if binary is None:
-            raise RuntimeError("playit binary missing — run playit-setup first")
-        if not self.supports_claim_cli(binary):
+    # ------------------------------------------------------------------ claim
+    # The claim runs against playit's HTTP API exactly like playit-cli's
+    # ``claim_exchange``: register the code with /claim/setup, poll it until the
+    # user approves on playit.gg/claim/<code>, then /claim/exchange returns the
+    # agent secret. No binary is involved, so it works with any playit release.
+
+    def _http(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            timeout=15.0, follow_redirects=True, transport=self.http_transport
+        )
+
+    def claim_status(self) -> dict[str, Any]:
+        out = dict(self._claim)
+        expires = out.get("expires_at")
+        if out.get("state") in CLAIM_ACTIVE and isinstance(expires, (int, float)):
+            out["seconds_left"] = max(0, int(expires - time.time()))
+        out["active"] = out.get("state") in CLAIM_ACTIVE
+        out["has_secret"] = self.has_secret()
+        return out
+
+    def _set_claim(self, state: str, message: str | None = None, **extra: Any) -> None:
+        self._claim.update(
+            state=state,
+            message=message or CLAIM_MESSAGES.get(state, ""),
+            updated_at=time.time(),
+            **extra,
+        )
+        if state not in CLAIM_ACTIVE:
+            self._claim["finished_at"] = time.time()
+
+    async def claim_begin(
+        self,
+        *,
+        replace: bool = False,
+        timeout: float = CLAIM_TIMEOUT_S,
+        background: bool = False,
+    ) -> dict[str, Any]:
+        """Create a claim code and register it with playit (one /claim/setup call).
+
+        ``background`` keeps polling in an asyncio task (panel); otherwise call
+        :meth:`claim_wait` to poll in the foreground (CLI).
+        """
+        if self.has_secret() and not replace:
             raise RuntimeError(
-                "This playit binary has no `claim` CLI (daemon-only 1.0.x). "
-                "Run: cf-agent playit-setup --force  to install v0.17.1"
+                "This agent already has a playit secret. Reset playit first, "
+                "or start the claim again with replace=true to swap it."
             )
-        result = _run_playit(binary, ["claim", "generate"], cwd=self.root, timeout=20)
-        raw = (result.stdout or "") + (result.stderr or "")
-        code = parse_claim_code(raw)
-        if not code:
-            raise RuntimeError("playit claim generate did not return a claim code")
+        await self.claim_cancel(reason="replaced by a new claim")
+        code = secrets.token_hex(5)  # same shape as playit-cli `claim generate`
         url = claim_url_for(code)
+        now = time.time()
+        timeout = max(30.0, min(float(timeout), CLAIM_TIMEOUT_MAX_S))
+        self._claim = {
+            "code": code,
+            "url": url,
+            "started_at": now,
+            "expires_at": now + timeout,
+            "replace": bool(replace),
+            "offline": False,
+            "error": None,
+        }
+        self._set_claim("starting")
         self._claim_code = code
         self._claim_url = url
         self._save_state(claim_code=code, claim_url=url)
-        return {"claim_code": code, "claim_url": url}
+        async with self._http() as client:
+            await self._claim_step(client, code)
+        if self._claim["state"] not in CLAIM_ACTIVE | {"claimed"}:
+            raise RuntimeError(self._claim.get("message") or "playit claim failed")
+        if background and self._claim["state"] in CLAIM_ACTIVE:
+            self._claim_task = asyncio.create_task(self._claim_run(code))
+        return self.claim_status()
+
+    async def _claim_step(self, client: httpx.AsyncClient, code: str) -> None:
+        """One poll: /claim/setup until accepted, then /claim/exchange. Updates self._claim."""
+        try:
+            if self._claim.get("state") != "approved":
+                answer = await claim_setup(client, code, version=CLAIM_VERSION)
+                state = CLAIM_SETUP_STATES.get(answer)
+                if state is None:
+                    self._set_claim("error", f"playit answered an unknown claim state: {answer}")
+                    return
+                self._set_claim(state, offline=False)
+                if state != "approved":
+                    return
+            secret = await claim_exchange(client, code)
+            self.write_secret(secret)
+            self._set_claim("claimed", offline=False)
+            self._save_state(claimed_at=time.time())
+        except PlayitApiError as exc:
+            if exc.kind == "offline" or exc.code == "TooManyRequests":
+                # Keep the current state; the loop retries until the deadline.
+                self._claim.update(
+                    offline=True,
+                    message=f"Can't reach playit.gg right now ({exc}). Retrying…",
+                    updated_at=time.time(),
+                )
+                if self._claim.get("state") == "starting":
+                    self._set_claim("offline", f"Can't reach playit.gg: {exc}. Check the internet connection and try again.")
+                return
+            if exc.code in {"NotAccepted", "NotSetup"}:
+                return  # accepted a moment ago; exchange catches up on the next poll
+            mapped = CLAIM_FAIL_STATES.get(exc.code or "")
+            if mapped:
+                self._set_claim(mapped[0], mapped[1], error=exc.code)
+            else:
+                self._set_claim("error", f"playit claim failed: {exc}", error=exc.code or str(exc))
+        except ValueError as exc:  # secret did not look like a playit key
+            self._set_claim("error", f"playit returned an unusable secret: {exc}")
+
+    async def _claim_run(self, code: str) -> dict[str, Any]:
+        try:
+            async with self._http() as client:
+                while self._claim.get("code") == code and self._claim.get("state") in CLAIM_ACTIVE:
+                    if time.time() >= float(self._claim.get("expires_at") or 0):
+                        offline = bool(self._claim.get("offline"))
+                        self._set_claim(
+                            "timeout",
+                            CLAIM_MESSAGES["timeout_offline" if offline else "timeout"],
+                        )
+                        break
+                    await self._claim_step(client, code)
+                    if self._claim.get("state") not in CLAIM_ACTIVE:
+                        break
+                    delay = self.claim_poll_s * (3 if self._claim.get("offline") else 1)
+                    await asyncio.sleep(delay)
+        except asyncio.CancelledError:
+            if self._claim.get("code") == code and self._claim.get("state") in CLAIM_ACTIVE:
+                self._set_claim("cancelled")
+            raise
+        return self.claim_status()
+
+    async def claim_wait(self, code: str | None = None, *, timeout: float = 300) -> dict[str, Any]:
+        """Poll a claim until it finishes (CLI). Resumes the last code when none is given."""
+        code = (code or self._claim.get("code") or self.load_state().get("claim_code") or "").strip().lower()
+        if not code:
+            raise RuntimeError("No claim code: run cf-agent playit-setup first")
+        task = self._claim_task
+        if task is not None and not task.done() and self._claim.get("code") == code:
+            await asyncio.shield(task)
+            return self.claim_status()
+        if self._claim.get("code") != code or self._claim.get("state") not in CLAIM_ACTIVE:
+            now = time.time()
+            self._claim = {
+                "code": code,
+                "url": claim_url_for(code),
+                "started_at": now,
+                "offline": False,
+                "error": None,
+            }
+            self._set_claim("starting")
+        self._claim["expires_at"] = time.time() + max(5.0, float(timeout))
+        return await self._claim_run(code)
+
+    async def claim_cancel(self, *, reason: str | None = None) -> dict[str, Any]:
+        task, self._claim_task = self._claim_task, None
+        if self._claim.get("state") in CLAIM_ACTIVE:
+            self._set_claim("cancelled", reason and f"Claim cancelled: {reason}.")
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        return self.claim_status()
 
     async def setup(
         self,
@@ -599,14 +795,14 @@ class PlayitAgent:
         open_browser: bool = True,
         wait_exchange: bool = True,
         exchange_timeout: float = 300,
+        claim: bool = True,
+        replace: bool = False,
     ) -> dict[str, Any]:
-        """Download binary, generate claim code, open claim URL, wait for exchange.
+        """Download the pinned binary, then (optionally) claim this agent on playit.gg.
 
-        The playit.gg claim page shows "Waiting for agent…" until ``claim exchange``
-        runs for the same code — that is the agent side, not a pasted secret.
+        The claim page shows "Waiting for agent…" until /claim/setup runs for the
+        code; :meth:`claim_begin` does that before the URL is shown or opened.
         """
-        import asyncio
-
         profile = platform_profile()
         if platform_asset_name():
             install_result = await self.install(force=force)
@@ -625,91 +821,58 @@ class PlayitAgent:
                 "platform": profile,
             }
 
-        claim: dict[str, str] | None = None
         claim_error: str | None = None
-        try:
-            claim = self.generate_claim_code()
-        except Exception as exc:  # noqa: BLE001
-            claim_error = str(exc)
-            logger.warning("claim generate failed: %s", exc)
-            # Daemon-only / wrong pin → force reinstall once and retry.
-            if platform_asset_name() and (
-                "no `claim` CLI" in claim_error
-                or "did not return a claim code" in claim_error
-                or not force
-            ):
-                try:
-                    self._cli_kind = None
-                    install_result = await self.install(force=True)
-                    claim = self.generate_claim_code()
-                    claim_error = None
-                except Exception as retry_exc:  # noqa: BLE001
-                    claim_error = str(retry_exc)
-                    logger.warning("claim generate retry failed: %s", retry_exc)
-                    claim = None
+        status: dict[str, Any] | None = None
+        if claim and (replace or not self.has_secret()):
+            try:
+                status = await self.claim_begin(replace=replace, timeout=exchange_timeout)
+            except Exception as exc:  # noqa: BLE001
+                claim_error = str(exc)
+                logger.warning("playit claim start failed: %s", exc)
 
-        # Never open the empty claim-code form — only a real /claim/<code> URL.
-        setup_url = claim["claim_url"] if claim else None
+        claim_url = (status or {}).get("url")
         opened = False
-        if open_browser and setup_url:
+        if open_browser and claim_url:
             import webbrowser
 
             try:
-                opened = bool(webbrowser.open(setup_url, new=2))
+                opened = bool(webbrowser.open(claim_url, new=2))
             except Exception as exc:  # noqa: BLE001
                 logger.warning("could not open claim browser: %s", exc)
 
-        exchanged = False
-        exchange_error: str | None = None
-        if wait_exchange and claim:
-            try:
-                secret = await asyncio.to_thread(
-                    self.exchange_claim,
-                    claim["claim_code"],
-                    timeout=exchange_timeout,
-                )
-                if secret:
-                    self.write_secret(secret)
-                    exchanged = True
-                else:
-                    exchange_error = "claim exchange finished without a secret (timeout?)"
-            except Exception as exc:  # noqa: BLE001
-                exchange_error = str(exc)
-                logger.warning("claim exchange failed: %s", exc)
-
-        self._save_state(
-            setup_url=setup_url,
-            browser_opened=opened,
-            claim_code=(claim or {}).get("claim_code"),
-            claim_url=(claim or {}).get("claim_url"),
-            claim_error=claim_error,
+        if status and wait_exchange:
+            status = await self.claim_wait(status["code"], timeout=exchange_timeout)
+        exchanged = bool(status and status.get("state") == "claimed")
+        exchange_error = (
+            None if not status or exchanged or status.get("active") else status.get("message")
         )
-        next_steps: list[str] = []
+        self._save_state(setup_url=claim_url, browser_opened=opened, claim_error=claim_error)
+
         if exchanged:
+            next_steps = ["Claim complete: secret stored", "cf-agent playit-start  (creates the Minecraft Java tunnel)"]
+        elif status and status.get("active"):
             next_steps = [
-                "Claim complete — secret stored",
-                "cf-agent playit-start  (auto-creates Minecraft Java tunnel)",
+                f"Claim code: {status['code']}",
+                f"Open and approve: {claim_url}",
+                "Then run: cf-agent playit-claim  (polls playit until you approve)",
             ]
-        elif claim:
-            next_steps = [
-                f"Claim code: {claim['claim_code']}",
-                f"Keep open: {claim['claim_url']}",
-                "The page waits for the agent — run: cf-agent playit-claim",
-                "Do NOT paste the claim URL as a secret",
-            ]
+        elif self.has_secret() and not claim_error:
+            next_steps = ["Secret already set", "cf-agent playit-start"]
         else:
             next_steps = [
-                f"claim generate failed: {claim_error or 'unknown'}",
-                "Retry: cf-agent playit-setup --force",
-                f"Or paste a hex secret from {SETUP_SECRET_URL}",
-                "cf-agent playit-secret",
+                f"Claim failed: {claim_error or exchange_error or 'unknown'}",
+                "Retry: cf-agent playit-setup",
+                f"Or paste a hex secret from {SETUP_SECRET_URL}: cf-agent playit-secret",
             ]
         return {
             **install_result,
-            "ok": bool(claim) or exchanged or self.has_secret(),
-            "setup_url": setup_url,
-            "claim_code": (claim or {}).get("claim_code"),
-            "claim_url": (claim or {}).get("claim_url"),
+            "ok": bool(status and status.get("state") in CLAIM_ACTIVE | {"claimed"})
+            or self.has_secret()
+            or not claim,
+            "setup_url": claim_url,
+            "claim_code": (status or {}).get("code"),
+            "claim_url": claim_url,
+            "claim": status,
             "claim_error": claim_error,
             "secret_wizard_url": SETUP_SECRET_URL,
             "agents_url": AGENTS_URL,
@@ -720,88 +883,18 @@ class PlayitAgent:
             "next_steps": next_steps,
         }
 
-    def _harvest_secret_files(self) -> str | None:
-        """Read secret from CultAgent path or playit's default LocalAppData path."""
-        candidates = [self.secret_path, self.legacy_secret_path]
-        local = os.environ.get("LOCALAPPDATA") or os.environ.get("HOME") or ""
-        if local:
-            candidates.append(Path(local) / "playit_gg" / "playit.toml")
-        for path in candidates:
-            if not path.is_file() or path.stat().st_size == 0:
-                continue
-            try:
-                return normalize_secret(path.read_text(encoding="utf-8"))
-            except ValueError:
-                continue
-        return None
-
-    def exchange_claim(self, code: str, *, timeout: float = 300) -> str | None:
-        """Run ``playit claim exchange`` — this is what the claim page waits for."""
-        binary = self.binary_path()
-        if binary is None:
-            raise RuntimeError("playit binary missing")
-        code = code.strip().lower()
-        wait_sec = max(1, int(timeout))
-        raw = ""
-        try:
-            result = _run_playit(
-                binary,
-                ["claim", "exchange", "--wait", str(wait_sec), code],
-                cwd=self.root,
-                timeout=timeout + 20,
-            )
-            raw = (result.stdout or "") + (result.stderr or "")
-        except subprocess.TimeoutExpired as exc:
-            if exc.stdout:
-                raw += (
-                    exc.stdout
-                    if isinstance(exc.stdout, str)
-                    else exc.stdout.decode("utf-8", errors="replace")
-                )
-            if exc.stderr:
-                raw += (
-                    exc.stderr
-                    if isinstance(exc.stderr, str)
-                    else exc.stderr.decode("utf-8", errors="replace")
-                )
-        secret = parse_hex_secret(raw) or self._harvest_secret_files()
-        return secret
-
-    async def wait_claim(
-        self,
-        code: str | None = None,
-        *,
-        timeout: float = 300,
-    ) -> dict[str, Any]:
-        """Resume waiting for an existing claim code (browser already open)."""
-        import asyncio
-
-        code = (code or self._claim_code or self.load_state().get("claim_code") or "").strip()
-        if not code:
-            raise RuntimeError(
-                "No claim code — run cf-agent playit-setup first "
-                "(generates a code and opens the claim page)"
-            )
-        url = claim_url_for(code)
-        self._claim_code = code
-        self._claim_url = url
-        secret = await asyncio.to_thread(self.exchange_claim, code, timeout=timeout)
-        if not secret:
-            return {
-                "ok": False,
-                "claim_code": code,
-                "claim_url": url,
-                "has_secret": self.has_secret(),
-                "error": "claim not completed yet — keep the browser tab open and retry",
-            }
-        self.write_secret(secret)
-        self._save_state(claim_code=code, claim_url=url)
+    async def wait_claim(self, code: str | None = None, *, timeout: float = 300) -> dict[str, Any]:
+        """Back-compat wrapper for ``playit.claim.wait`` (CLI ``playit-claim``)."""
+        status = await self.claim_wait(code, timeout=timeout)
+        if status.get("state") != "claimed":
+            raise RuntimeError(status.get("message") or "claim not completed")
         return {
             "ok": True,
-            "claim_code": code,
-            "claim_url": url,
+            "claim_code": status.get("code"),
+            "claim_url": status.get("url"),
             "has_secret": True,
             "claim_exchanged": True,
+            "claim": status,
         }
 
     def is_running(self) -> bool:
@@ -1064,6 +1157,8 @@ class PlayitAgent:
 
     async def reset(self) -> dict[str, Any]:
         """Stop playit and clear stored secrets / claim state."""
+        await self.claim_cancel(reason="playit reset")
+        self._claim = {"state": "idle", "message": CLAIM_MESSAGES["idle"]}
         stop = await self.stop()
         had_secret = self.has_secret()
         self.clear_secret()
@@ -1096,14 +1191,9 @@ class PlayitAgent:
         }
 
     def _ingest_line(self, line: str) -> None:
+        # No claim-code scraping here: any 10-hex run in a log line used to
+        # overwrite the real claim code. The claim comes from claim_begin only.
         low = line.lower()
-        m = _CLAIM_RE.search(line)
-        if m:
-            self._claim_url = m.group(0).rstrip(").,]")
-        code = parse_claim_code(line)
-        if code:
-            self._claim_code = code
-            self._claim_url = claim_url_for(code)
         for hit in _PLY_RE.findall(line):
             if hit not in self._public_hints:
                 self._public_hints.append(hit)
@@ -1194,10 +1284,14 @@ class PlayitAgent:
                 "binary": str(self.binary_path()) if self.binary_path() else None,
                 "claim_code": self._claim_code or self.load_state().get("claim_code"),
                 "claim_url": self._claim_url or self.load_state().get("claim_url"),
+                "claim": self.claim_status(),
                 "public_hints": list(self._public_hints),
                 "public_join": public,
                 "tunnel_count": self._tunnel_count,
                 "auto_start": self.auto_start,
+                "target_host": self.target_host,
+                "target_port": self.target_port,
+                "binary_override": self.binary_override,
                 "started_at": self._started_at,
                 "last_error": self._last_error,
                 "secret_path": str(self.secret_path),

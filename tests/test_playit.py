@@ -147,12 +147,14 @@ async def test_playit_setup_opens_claim_url(
         return True
 
     monkeypatch.setattr(agent, "install", fake_install)
-    monkeypatch.setattr(
-        agent,
-        "generate_claim_code",
-        lambda: {"claim_code": "abcdef1234", "claim_url": "https://playit.gg/claim/abcdef1234"},
-    )
+    monkeypatch.setattr("cultagent.network.playit.secrets.token_hex", lambda n: "abcdef1234")
     monkeypatch.setattr("webbrowser.open", fake_open)
+    import httpx
+
+    # The claim code is registered with playit before the browser opens.
+    agent.http_transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json={"status": "success", "data": "WaitingForUserVisit"})
+    )
 
     result = await agent.setup(force=False, open_browser=True, wait_exchange=False)
     assert result["ok"] is True

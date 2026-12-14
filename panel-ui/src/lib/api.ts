@@ -654,3 +654,35 @@ export const automationApi = {
   missionAction: (id: string, missionId: string, action: "withdraw" | "approve") => auto(id, `missions/${encodeURIComponent(missionId)}:${action}`, post({ confirm: true })),
   planner: (id: string) => auto<PlannerStatus>(id, "missions/planner"),
 };
+
+/* ------------------------------------------------------- advanced settings */
+
+export type SettingSpec = {
+  key: string;
+  group: string;
+  label: string;
+  help: string;
+  type: "bool" | "int" | "float" | "str" | "choice" | "path";
+  default: unknown;
+  min?: number;
+  max?: number;
+  maxlength?: number;
+  choices?: string[];
+  danger?: string;
+  restart?: boolean;
+  placeholder?: string;
+};
+export type SettingValues = Record<string, unknown>;
+export type SettingsPayload = { ok: boolean; specs: SettingSpec[]; values: SettingValues; saved?: string[]; restart_required?: string[]; config_path?: string; config_exists?: boolean };
+
+export const settingsApi = {
+  agent: () => api<SettingsPayload>("/v1/agent/settings"),
+  saveAgent: (values: SettingValues) => api<SettingsPayload>("/v1/agent/settings", post({ values }, "PUT")),
+  server: (id: string) => api<SettingsPayload>(`/v1/servers/${encodeURIComponent(id)}/settings`),
+  saveServer: (id: string, values: SettingValues) => api<SettingsPayload>(`/v1/servers/${encodeURIComponent(id)}/settings`, post({ values }, "PUT")),
+};
+
+/* -------------------------------------------------------------- playit claim */
+
+export type ClaimState = "idle" | "starting" | "waiting_visit" | "waiting_approval" | "approved" | "claimed" | "rejected" | "expired" | "timeout" | "offline" | "cancelled" | "error";
+export type ClaimStatus = { state: ClaimState; message?: string; code?: string; url?: string; active?: boolean; seconds_left?: number; offline?: boolean; has_secret?: boolean; error?: string | null };

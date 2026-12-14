@@ -222,6 +222,13 @@ class BuildsOrchestrator:
         }
 
     async def install_to_server(
+        self, build_id: str, server_id: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        """:meth:`_install_to_server` under the server's setup lock (starts wait or are refused)."""
+        async with self.app.servers.provisioning(server_id, "installing the build"):
+            return await self._install_to_server(build_id, server_id, **kwargs)
+
+    async def _install_to_server(
         self,
         build_id: str,
         server_id: str,

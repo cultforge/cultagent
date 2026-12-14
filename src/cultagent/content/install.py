@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import hashlib
 import logging
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -15,6 +18,61 @@ from cultagent.cache import cache_file_path
 from cultagent.content.progress import report_progress
 
 logger = logging.getLogger("cultagent.content.install")
+
+# No total timeout (server jars and packs are big), but a stalled connection fails.
+DOWNLOAD_TIMEOUT = httpx.Timeout(120.0, connect=30.0)
+# Waits before retrying a transient failure (HTTP 429 / 5xx, network errors).
+RETRY_DELAYS: tuple[float, ...] = (1.0, 3.0, 8.0)
+_MAX_RETRY_AFTER = 30.0
+# Waits before retrying a rename that Windows refuses because something holds the file
+# (antivirus, the search indexer, a JVM reading the jar).
+REPLACE_DELAYS: tuple[float, ...] = (0.2, 0.5, 1.0, 2.0, 4.0)
+_BUSY_WINERRORS = {5, 32, 33}  # access denied, sharing violation, lock violation
+
+
+def retry_delay(exc: BaseException, attempt: int) -> float | None:
+    """Seconds to wait before retry ``attempt`` (0-based), or None when ``exc`` isn't transient."""
+    if attempt >= len(RETRY_DELAYS):
+        return None
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status != 429 and status < 500:
+            return None
+        after = exc.response.headers.get("retry-after", "").strip()
+        if after.isdigit():
+            return min(float(after), _MAX_RETRY_AFTER)
+    elif not isinstance(exc, httpx.TransportError):
+        return None
+    return RETRY_DELAYS[attempt]
+
+
+def file_busy(exc: OSError) -> bool:
+    """True for "file in use" errors that clear on their own."""
+    if getattr(exc, "winerror", None) in _BUSY_WINERRORS:
+        return True
+    return exc.errno in {errno.EBUSY, errno.ETXTBSY}
+
+
+async def replace_file(src: Path, dest: Path) -> None:
+    """Move a finished download over ``dest`` in one step, retrying while the file is held."""
+    for delay in (*REPLACE_DELAYS, None):
+        try:
+            os.replace(src, dest)
+            return
+        except OSError as exc:
+            if delay is None or not file_busy(exc):
+                src.unlink(missing_ok=True)
+                if file_busy(exc):
+                    raise RuntimeError(
+                        f"{dest.name} is in use by another program (a running server, "
+                        f"antivirus?) and could not be replaced: {exc}"
+                    ) from exc
+                raise
+            await asyncio.sleep(delay)
+
+
+def part_path(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".part")
 
 _KIND_DIRS = {
     "mod": "mods",
@@ -146,9 +204,11 @@ def _sha512_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _copy_from_cache(cache_path: Path, dest: Path) -> dict[str, Any]:
+async def _copy_from_cache(cache_path: Path, dest: Path) -> dict[str, Any]:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(cache_path, dest)
+    part = part_path(dest)
+    shutil.copy2(cache_path, part)
+    await replace_file(part, dest)
     digest = _sha256_file(dest)
     return {
         "path": str(dest),
@@ -198,13 +258,43 @@ def server_setting(entry: dict[str, Any]) -> str | None:
     return value if value in _SETTINGS else None
 
 
-def server_skip_reason(entry: dict[str, Any], *, include_optional: bool = False) -> str | None:
+def server_dependency_ids(manifest: dict[str, Any]) -> set[str]:
+    """Modrinth projects a mod on the server needs but the build doesn't ship for the server.
+
+    The API lists them in ``missing_dependencies`` per side; the server reads its own rows
+    (``server`` and ``both``). Optional rows count too: the server installs optional mods.
+    """
+    return {
+        str(d["project_id"])
+        for d in manifest.get("missing_dependencies") or []
+        if isinstance(d, dict) and d.get("project_id") and d.get("side") in {"server", "both"}
+    }
+
+
+def server_skip_reason(
+    entry: dict[str, Any],
+    *,
+    include_optional: bool = False,
+    server_deps: set[str] | frozenset[str] = frozenset(),
+) -> str | None:
     """Why the server leaves a manifest file out ("optional" / "client_only"), or None.
 
     Manifests that carry ``server`` decide by it alone: required and optional files are
     installed, unsupported ones aren't. Older manifests: optional files only with
-    ``include_optional``, client-only files never.
+    ``include_optional``, client-only files never. A client-only mod that a server mod
+    depends on (``server_deps``, from :func:`server_dependency_ids`) is installed anyway.
     """
+    reason = _server_skip_reason(entry, include_optional=include_optional)
+    if (
+        reason == "client_only"
+        and str(entry.get("project_id") or "") in server_deps
+        and str(entry.get("kind") or "").lower().replace(" ", "") not in _CLIENT_ONLY_KINDS
+    ):
+        return None
+    return reason
+
+
+def _server_skip_reason(entry: dict[str, Any], *, include_optional: bool) -> str | None:
     setting = server_setting(entry)
     if setting is not None:
         return "client_only" if setting == "unsupported" else None
@@ -259,106 +349,139 @@ async def _download(
                             "cached": True,
                         }
                     )
-                    return _copy_from_cache(cached, dest)
+                    return await _copy_from_cache(cached, dest)
             except OSError:
                 pass
 
     last_error: Exception | None = None
     for url in urls:
-        try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            async with client.stream("GET", url) as response:
-                response.raise_for_status()
-                hasher256 = hashlib.sha256()
-                hasher512 = hashlib.sha512() if expected_sha512 else None
-                total = 0
-                header_len = response.headers.get("content-length")
-                known_total: int | None = None
-                if header_len and header_len.isdigit():
-                    known_total = int(header_len)
-                elif expected_size is not None:
-                    known_total = int(expected_size)
-                report_progress(
-                    {
-                        "type": "file_start",
-                        "path": name,
-                        "total": known_total,
-                        "url": url,
-                    }
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            try:
+                return await _fetch(
+                    client,
+                    url,
+                    dest,
+                    name=name,
+                    expected_sha256=expected_sha256,
+                    expected_sha512=expected_sha512,
+                    expected_size=expected_size,
+                    cache_dir=cache_dir,
                 )
-                with dest.open("wb") as fh:
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        hasher256.update(chunk)
-                        if hasher512 is not None:
-                            hasher512.update(chunk)
-                        fh.write(chunk)
-                        report_progress(
-                            {
-                                "type": "file_progress",
-                                "path": name,
-                                "downloaded": total,
-                                "total": known_total,
-                            }
-                        )
-            digest = hasher256.hexdigest()
-            digest512 = hasher512.hexdigest() if hasher512 is not None else None
-            # Verify with the strongest hash the entry has (sha512, else sha256).
-            if expected_sha512 and digest512 and digest512.lower() != expected_sha512.lower():
-                dest.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"sha512 mismatch for {dest.name}: expected {expected_sha512[:16]}…, "
-                    f"found {digest512[:16]}…"
-                )
-            if (
-                not expected_sha512
-                and expected_sha256
-                and digest.lower() != expected_sha256.lower()
-            ):
-                dest.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"sha256 mismatch for {dest.name}: expected {expected_sha256[:16]}…, "
-                    f"found {digest[:16]}…"
-                )
-            if expected_size is not None and total != expected_size:
-                logger.warning(
-                    "size mismatch for %s: expected %s got %s",
-                    dest.name,
-                    expected_size,
-                    total,
-                )
-            if cache_dir and digest:
-                try:
-                    cached = cache_file_path(cache_dir, sha256=digest)
-                    if not cached.is_file():
-                        cached.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(dest, cached)
-                except OSError:
-                    logger.debug("could not write download cache", exc_info=True)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                delay = retry_delay(exc, attempt)
+                if delay is None:
+                    logger.warning("download failed %s: %s", url, exc)
+                    break
+                logger.info("download of %s failed (%s), retry in %.0fs", url, exc, delay)
+                report_progress({"type": "file_retry", "path": name, "error": str(exc)})
+                await asyncio.sleep(delay)
+    raise RuntimeError(f"all download URLs failed: {last_error}")
+
+
+async def _fetch(
+    client: httpx.AsyncClient,
+    url: str,
+    dest: Path,
+    *,
+    name: str,
+    expected_sha256: str | None,
+    expected_sha512: str | None,
+    expected_size: int | None,
+    cache_dir: Path | None,
+) -> dict[str, Any]:
+    """One attempt: stream into ``<dest>.part``, verify, then move over ``dest``.
+
+    ``dest`` is never open for writing, so a start (or a JVM reading the old file) can't
+    see half a file, and a failed or killed download leaves only the ``.part`` behind.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = part_path(dest)
+    try:
+        async with client.stream("GET", url) as response:
+            response.raise_for_status()
+            hasher256 = hashlib.sha256()
+            hasher512 = hashlib.sha512() if expected_sha512 else None
+            total = 0
+            header_len = response.headers.get("content-length")
+            known_total: int | None = None
+            if header_len and header_len.isdigit():
+                known_total = int(header_len)
+            elif expected_size is not None:
+                known_total = int(expected_size)
             report_progress(
                 {
-                    "type": "file_done",
+                    "type": "file_start",
                     "path": name,
-                    "downloaded": total,
-                    "total": total,
-                    "sha256": digest,
+                    "total": known_total,
+                    "url": url,
                 }
             )
-            out: dict[str, Any] = {
-                "path": str(dest),
-                "url": url,
-                "sha256": digest,
-                "size": total,
-                "cached": False,
-            }
-            if digest512:
-                out["sha512"] = digest512
-            return out
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            logger.warning("download failed %s: %s", url, exc)
-            dest.unlink(missing_ok=True)
-    raise RuntimeError(f"all download URLs failed: {last_error}")
+            with part.open("wb") as fh:
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    hasher256.update(chunk)
+                    if hasher512 is not None:
+                        hasher512.update(chunk)
+                    fh.write(chunk)
+                    report_progress(
+                        {
+                            "type": "file_progress",
+                            "path": name,
+                            "downloaded": total,
+                            "total": known_total,
+                        }
+                    )
+        digest = hasher256.hexdigest()
+        digest512 = hasher512.hexdigest() if hasher512 is not None else None
+        # Verify with the strongest hash the entry has (sha512, else sha256).
+        if expected_sha512 and digest512 and digest512.lower() != expected_sha512.lower():
+            raise RuntimeError(
+                f"sha512 mismatch for {dest.name}: expected {expected_sha512[:16]}…, "
+                f"found {digest512[:16]}…"
+            )
+        if not expected_sha512 and expected_sha256 and digest.lower() != expected_sha256.lower():
+            raise RuntimeError(
+                f"sha256 mismatch for {dest.name}: expected {expected_sha256[:16]}…, "
+                f"found {digest[:16]}…"
+            )
+        if expected_size is not None and total != expected_size:
+            logger.warning(
+                "size mismatch for %s: expected %s got %s",
+                dest.name,
+                expected_size,
+                total,
+            )
+        await replace_file(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    if cache_dir and digest:
+        try:
+            cached = cache_file_path(cache_dir, sha256=digest)
+            if not cached.is_file():
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, cached)
+        except OSError:
+            logger.debug("could not write download cache", exc_info=True)
+    report_progress(
+        {
+            "type": "file_done",
+            "path": name,
+            "downloaded": total,
+            "total": total,
+            "sha256": digest,
+        }
+    )
+    out: dict[str, Any] = {
+        "path": str(dest),
+        "url": url,
+        "sha256": digest,
+        "size": total,
+        "cached": False,
+    }
+    if digest512:
+        out["sha512"] = digest512
+    return out
 
 
 def _is_datapack_entry(entry: dict[str, Any]) -> bool:
@@ -421,8 +544,14 @@ async def install_manifest(
     include_optional: bool = False,
     user_agent: str = "CultForge-Agent/0.1 (cf-agent)",
     cache_dir: Path | None = None,
+    modrinth: Any = None,
 ) -> dict[str, Any]:
-    """Download and place files from a CultForge install manifest."""
+    """Download and place files from a CultForge install manifest.
+
+    With a ``modrinth`` client, dependencies the server needs that the build lacks
+    (``missing_dependencies``) are installed from Modrinth for the build's loader and
+    Minecraft version; without one they are only reported as warnings.
+    """
     server_root = server_root.resolve()
     server_root.mkdir(parents=True, exist_ok=True)
 
@@ -434,6 +563,12 @@ async def install_manifest(
     # Client-only and optional entries never block a server install.
     required_unresolved = [u for u in unresolved_raw if server_needs(u)]
     unresolved = unresolved_raw
+    server_deps = server_dependency_ids(manifest)
+    shipped = {
+        str(e.get("project_id"))
+        for e in files
+        if isinstance(e, dict) and e.get("project_id")
+    }
 
     # Ensure world datapacks folder exists and migrate any root-level leftovers.
     migrated = migrate_root_datapacks(server_root)
@@ -489,7 +624,9 @@ async def install_manifest(
     work = [
         e
         for e in files
-        if isinstance(e, dict) and server_skip_reason(e, include_optional=include_optional) is None
+        if isinstance(e, dict)
+        and server_skip_reason(e, include_optional=include_optional, server_deps=server_deps)
+        is None
     ]
     report_progress(
         {
@@ -501,12 +638,19 @@ async def install_manifest(
 
     headers = {"User-Agent": user_agent}
     async with httpx.AsyncClient(
-        timeout=None, follow_redirects=True, headers=headers
+        timeout=DOWNLOAD_TIMEOUT, follow_redirects=True, headers=headers
     ) as client:
         for index, entry in enumerate(files):
             if not isinstance(entry, dict):
                 continue
-            skip = server_skip_reason(entry, include_optional=include_optional)
+            skip = server_skip_reason(
+                entry, include_optional=include_optional, server_deps=server_deps
+            )
+            if skip is None and server_skip_reason(entry, include_optional=include_optional):
+                warnings.append(
+                    f"{_label(entry)} is marked client-only in the build, but a server mod "
+                    "depends on it: installing it on the server"
+                )
             if skip:
                 item = {"path": entry.get("path"), "reason": skip}
                 if skip == "client_only":
@@ -523,13 +667,13 @@ async def install_manifest(
                 continue
 
             rel = resolve_entry_path(entry, server_root)
-            urls = [str(u) for u in (entry.get("urls") or []) if u]
+            urls = [str(u) for u in (entry.get("urls") or [entry.get("url")]) if u]
             if not rel or not urls:
-                errors.append(f"invalid file entry: {entry.get('path')}")
+                errors.append(f"{_label(entry)}: invalid file entry (no path or URL)")
                 continue
 
-            dest = _safe_join(server_root, rel)
             try:
+                dest = _safe_join(server_root, rel)
                 if dest.is_file() and (
                     entry.get("sha256") or entry.get("sha512")
                 ):
@@ -630,7 +774,40 @@ async def install_manifest(
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"config {rel}: {exc}")
 
-    ok = not errors and (bool(installed) or bool(skipped) or bool(pack_extracted) or bool(config_written))
+    # Dependencies the server needs that the build doesn't ship at all.
+    missing_deps = [
+        d
+        for d in manifest.get("missing_dependencies") or []
+        if isinstance(d, dict)
+        and d.get("side") in {"server", "both"}
+        and str(d.get("project_id") or "") not in shipped
+    ]
+    dependencies: dict[str, Any] | None = None
+    loader = str(manifest.get("loader") or "").strip().lower()
+    game_version = str(manifest.get("minecraft_version") or "").strip()
+    if missing_deps and modrinth is not None and loader and game_version:
+        from cultagent.content.modrinth import install_missing_dependencies
+
+        report_progress({"type": "deps_start", "total": len(missing_deps)})
+        dependencies = await install_missing_dependencies(
+            modrinth, server_root, missing_deps, loader=loader, game_version=game_version
+        )
+        errors.extend(dependencies["errors"])
+        warnings.extend(dependencies["warnings"])
+    else:
+        for d in missing_deps[:8]:
+            warnings.append(
+                f"{d.get('required_by') or 'a mod'} needs Modrinth project "
+                f"{d.get('project_id')} on the server, and the build doesn't include it"
+            )
+
+    ok = not errors and (
+        bool(installed)
+        or bool(skipped)
+        or bool(pack_extracted)
+        or bool(config_written)
+        or bool(dependencies and dependencies["installed"])
+    )
     report_progress(
         {
             "type": "install_done",
@@ -640,16 +817,6 @@ async def install_manifest(
             "errors": len(errors),
         }
     )
-    missing_deps = [
-        d
-        for d in manifest.get("missing_dependencies") or []
-        if isinstance(d, dict) and d.get("side") in {"server", "both"}
-    ]
-    for d in missing_deps[:8]:
-        warnings.append(
-            f"{d.get('required_by') or 'a mod'} needs Modrinth project {d.get('project_id')} "
-            "on the server, and the build doesn't include it"
-        )
     return {
         "ok": ok and not required_unresolved,
         "mode": mode,
@@ -662,6 +829,7 @@ async def install_manifest(
         "skipped": skipped,
         "pack_extracted": pack_extracted,
         "config_written": config_written,
+        "server_dependencies": dependencies,
         "errors": errors,
         "warnings": warnings,
         "unresolved": unresolved,

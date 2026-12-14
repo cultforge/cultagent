@@ -183,6 +183,7 @@ class BuildService:
             include_optional=include_optional,
             user_agent=self.section.modrinth.user_agent,
             cache_dir=cache_dir,
+            modrinth=self.modrinth,
         )
         result["compatibility"] = check
         if resolve_deps:
@@ -203,11 +204,7 @@ class BuildService:
                     result["dependencies"] = deps
                     if deps.get("errors"):
                         result["ok"] = False
-                    for item in deps.get("failed") or []:
-                        if not isinstance(item, dict):
-                            continue
-                        msg = str(item.get("error") or item.get("slug") or item.get("project_id") or item)
-                        result.setdefault("warnings", []).append(f"dependency: {msg}")
+                        result.setdefault("errors", []).extend(deps["errors"])
                     notes = check.setdefault("notes", [])
                     if isinstance(notes, list):
                         notes.append(

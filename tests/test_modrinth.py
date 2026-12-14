@@ -92,7 +92,7 @@ def test_loader_candidates_neoforge_falls_back_to_forge() -> None:
 def test_is_platform_dependency() -> None:
     assert is_platform_dependency("forge") is True
     assert is_platform_dependency("minecraft") is True
-    assert is_platform_dependency("fabric-api") is True
+    assert is_platform_dependency("fabric-api") is False  # a mod the server must run
     assert is_platform_dependency("curios") is False
 
 

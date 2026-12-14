@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from cultagent.config import render_server_properties
+from cultagent.content.progress import report_progress
 from cultagent.servers.eula import eula_path, write_eula
 from cultagent.servers.java import (
     detect_java,
@@ -103,13 +104,14 @@ async def resolve_vanilla_server_jar_url(version: str) -> dict[str, Any]:
 
 
 async def _stream_download(url: str, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    async with httpx.AsyncClient(timeout=None, follow_redirects=True) as client:
-        async with client.stream("GET", url) as response:
-            response.raise_for_status()
-            with dest.open("wb") as fh:
-                async for chunk in response.aiter_bytes():
-                    fh.write(chunk)
+    """Download to ``<dest>.part``, then rename over ``dest`` (retried while Windows holds it).
+
+    A half-written jar never sits at ``dest``, so ``jar_present`` stays false until it is whole.
+    """
+    from cultagent.content.install import DOWNLOAD_TIMEOUT, _download
+
+    async with httpx.AsyncClient(timeout=DOWNLOAD_TIMEOUT, follow_redirects=True) as client:
+        await _download(client, [url], dest, label=dest.name)
 
 
 def _require_mc_version(record: ServerRecord, version: str | None) -> str:
@@ -189,6 +191,7 @@ async def _run_installer_jar(installer: Path, cwd: Path, *, minecraft_version: s
         )
     cmd = [runtime.path, "-jar", str(installer), "--installServer"]
     logger.info("Running server installer: %s (cwd=%s)", cmd, cwd)
+    report_progress({"type": "stage", "stage": "running the server installer"})
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         cwd=str(cwd),

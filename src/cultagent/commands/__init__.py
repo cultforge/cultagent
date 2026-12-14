@@ -9,6 +9,7 @@ from typing import Any
 
 from cultagent.constants import COMMANDS
 from cultagent.servers.eula import EULA_URL, EulaRequired
+from cultagent.servers.manager import SetupInProgress
 
 logger = logging.getLogger("cultagent.commands")
 
@@ -68,6 +69,13 @@ class CommandRegistry:
                 command=ctx.name,
                 data={"eula_required": True, "eula_url": EULA_URL, "server_id": exc.server_id},
                 error=f"eula_required: {exc}",
+            )
+        except SetupInProgress as exc:
+            return CommandResult(
+                ok=False,
+                command=ctx.name,
+                data={"setting_up": True, "server_id": exc.server_id, **exc.setup},
+                error=f"setting_up: {exc}",
             )
         except PermissionError as exc:
             return CommandResult(ok=False, command=ctx.name, error=f"forbidden: {exc}")

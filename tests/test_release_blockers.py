@@ -256,3 +256,13 @@ async def test_backup_aborts_when_flush_unconfirmed(
         await server_backup_create(ctx)
     assert servers.sent[-1] == "save-on"
     assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_cli_version_flag() -> None:
+    from typer.testing import CliRunner
+
+    from cultagent import __version__
+    from cultagent.cli.main import app
+
+    res = CliRunner().invoke(app, ["--version"])
+    assert res.exit_code == 0 and __version__ in res.output

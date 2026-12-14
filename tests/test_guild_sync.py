@@ -133,6 +133,43 @@ async def test_missing_server_dependency_is_a_warning(tmp_path: Path) -> None:
     assert not any("CLIB" in w for w in res["warnings"])
 
 
+# --- per-side settings (client / server: required, optional, unsupported) -------------------
+
+SETTINGS = ("required", "optional", "unsupported")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client", SETTINGS)
+@pytest.mark.parametrize("server", SETTINGS)
+async def test_server_setting_decides_install(tmp_path: Path, client: str, server: str) -> None:
+    from cultagent.content.refresh import expected_content_paths
+
+    srv = tmp_path / "srv"
+    (srv / "mods").mkdir(parents=True)
+    (srv / "mods" / "a.jar").write_bytes(b"a")
+    # Contradicting legacy fields: a manifest with client/server is decided by "server" alone.
+    entry = {"path": "mods/a.jar", "urls": ["u"], "sha512": _h512(b"a"), "kind": "mod",
+             "client": client, "server": server, "side": "client", "optional": True}
+    runs = server != "unsupported"
+    res = await install_manifest(_manifest([entry]), srv)
+    reasons = {s["path"]: s["reason"] for s in res["skipped"]}
+    assert res["ok"] is True, res
+    assert reasons["mods/a.jar"] == ("already_present" if runs else "client_only")
+    assert ("mods/a.jar" in expected_content_paths(_manifest([entry]), srv)) is runs
+    assert server_needs({"name": "x", "client": client, "server": server}) is (server == "required")
+
+
+def test_older_manifests_keep_their_rules() -> None:
+    from cultagent.content.install import server_skip_reason
+
+    assert server_skip_reason({"side": "both", "optional": True}) == "optional"
+    assert server_skip_reason({"side": "both", "optional": True}, include_optional=True) is None
+    assert server_skip_reason({"side": "client"}) == "client_only"
+    assert server_skip_reason({"env": "server"}) is None
+    assert server_skip_reason({"kind": "datapack", "side": "client", "path": "datapacks/d.zip"}) is None
+    assert server_skip_reason({"server": "bogus", "side": "client"}) == "client_only"
+
+
 # --- player stats --------------------------------------------------------------------------
 
 UA = "0f0f0f0f-1111-2222-3333-444444444444"

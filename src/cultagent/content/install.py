@@ -189,10 +189,37 @@ def entry_side(entry: dict[str, Any]) -> str:
     return "both"
 
 
+_SETTINGS = {"required", "optional", "unsupported"}
+
+
+def server_setting(entry: dict[str, Any]) -> str | None:
+    """The build's server setting: required / optional / unsupported (None on older manifests)."""
+    value = str(entry.get("server") or "").strip().lower()
+    return value if value in _SETTINGS else None
+
+
+def server_skip_reason(entry: dict[str, Any], *, include_optional: bool = False) -> str | None:
+    """Why the server leaves a manifest file out ("optional" / "client_only"), or None.
+
+    Manifests that carry ``server`` decide by it alone: required and optional files are
+    installed, unsupported ones aren't. Older manifests: optional files only with
+    ``include_optional``, client-only files never.
+    """
+    setting = server_setting(entry)
+    if setting is not None:
+        return "client_only" if setting == "unsupported" else None
+    if not include_optional and entry.get("optional"):
+        return "optional"
+    return None if _should_install_file(entry, server_side=True) else "client_only"
+
+
 def server_needs(item: Any) -> bool:
-    """An unresolved item only blocks a server install when the server runs it."""
+    """An unresolved item only blocks a server install when the server requires it."""
     if not isinstance(item, dict):
         return True
+    setting = server_setting(item)
+    if setting is not None:
+        return setting == "required"
     if item.get("optional"):
         return False
     return _is_datapack_entry(item) or entry_side(item) != "client"
@@ -462,9 +489,7 @@ async def install_manifest(
     work = [
         e
         for e in files
-        if isinstance(e, dict)
-        and (include_optional or not e.get("optional"))
-        and _should_install_file(e, server_side=True)
+        if isinstance(e, dict) and server_skip_reason(e, include_optional=include_optional) is None
     ]
     report_progress(
         {
@@ -481,24 +506,17 @@ async def install_manifest(
         for index, entry in enumerate(files):
             if not isinstance(entry, dict):
                 continue
-            if not include_optional and entry.get("optional"):
-                skipped.append({"path": entry.get("path"), "reason": "optional"})
+            skip = server_skip_reason(entry, include_optional=include_optional)
+            if skip:
+                item = {"path": entry.get("path"), "reason": skip}
+                if skip == "client_only":
+                    item["side"] = "client"
+                skipped.append(item)
                 report_progress(
                     {
                         "type": "file_skip",
                         "path": entry.get("path"),
-                        "reason": "optional",
-                        "index": index,
-                    }
-                )
-                continue
-            if not _should_install_file(entry, server_side=True):
-                skipped.append({"path": entry.get("path"), "reason": "client_only", "side": "client"})
-                report_progress(
-                    {
-                        "type": "file_skip",
-                        "path": entry.get("path"),
-                        "reason": "client_only",
+                        "reason": skip,
                         "index": index,
                     }
                 )

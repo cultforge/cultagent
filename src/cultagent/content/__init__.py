@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from cultagent.content.install import install_manifest
+from cultagent.content.install import entry_side, install_manifest, server_needs
 from cultagent.content.crash_resolve import resolve_mod_issues
 from cultagent.content.modrinth import (
     INDEX_NAME,
@@ -76,7 +76,7 @@ class BuildService:
         required_unresolved: list[str] = []
         optional_unresolved = 0
         for item in unresolved_list:
-            if isinstance(item, dict) and item.get("optional"):
+            if not server_needs(item):  # optional or client-only: the server never runs it
                 optional_unresolved += 1
                 continue
             if isinstance(item, dict):
@@ -106,7 +106,9 @@ class BuildService:
                 f"fix version pins before install: {preview}{more}"
             )
         if optional_unresolved:
-            notes.append(f"{optional_unresolved} optional unresolved entr(ies) skipped")
+            notes.append(
+                f"{optional_unresolved} optional or client-only unresolved entr(ies) skipped"
+            )
 
         by_kind: dict[str, int] = {}
         optional_n = 0
@@ -117,7 +119,7 @@ class BuildService:
             by_kind[kind] = by_kind.get(kind, 0) + 1
             if entry.get("optional"):
                 optional_n += 1
-            if str(entry.get("env") or "").lower() == "client":
+            if entry_side(entry) == "client":
                 client_only += 1
             if not entry.get("sha256") and not entry.get("sha512"):
                 missing_hash += 1

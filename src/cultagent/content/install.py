@@ -165,11 +165,41 @@ def _file_matches_hashes(
     expected_sha256: str | None = None,
     expected_sha512: str | None = None,
 ) -> bool:
-    if expected_sha256:
-        return _sha256_file(path).lower() == str(expected_sha256).lower()
+    # The strongest hash the entry has decides.
     if expected_sha512:
         return _sha512_file(path).lower() == str(expected_sha512).lower()
+    if expected_sha256:
+        return _sha256_file(path).lower() == str(expected_sha256).lower()
     return False
+
+
+_CLIENT_ONLY_KINDS = {"shader", "shaders", "shaderpack", "resourcepack", "resourcepacks", "resource_pack"}
+
+
+def entry_side(entry: dict[str, Any]) -> str:
+    """client / server / both for a manifest file or unresolved item (no side: both)."""
+    kind = str(entry.get("kind") or "").lower().replace(" ", "")
+    if kind in _CLIENT_ONLY_KINDS:
+        return "client"
+    side = str(entry.get("side") or entry.get("env") or "both").lower().replace("-", "_")
+    if side in {"client", "client_only"}:
+        return "client"
+    if side in {"server", "server_only"}:
+        return "server"
+    return "both"
+
+
+def server_needs(item: Any) -> bool:
+    """An unresolved item only blocks a server install when the server runs it."""
+    if not isinstance(item, dict):
+        return True
+    if item.get("optional"):
+        return False
+    return _is_datapack_entry(item) or entry_side(item) != "client"
+
+
+def _label(entry: dict[str, Any]) -> str:
+    return str(entry.get("name") or entry.get("slug") or entry.get("path") or "file")
 
 
 async def _download(
@@ -188,7 +218,10 @@ async def _download(
         cached = cache_file_path(cache_dir, sha256=str(expected_sha256))
         if cached.is_file():
             try:
-                if _sha256_file(cached).lower() == str(expected_sha256).lower():
+                if _sha256_file(cached).lower() == str(expected_sha256).lower() and (
+                    not expected_sha512
+                    or _sha512_file(cached).lower() == str(expected_sha512).lower()
+                ):
                     size = cached.stat().st_size
                     report_progress(
                         {
@@ -243,15 +276,22 @@ async def _download(
                         )
             digest = hasher256.hexdigest()
             digest512 = hasher512.hexdigest() if hasher512 is not None else None
-            if expected_sha256 and digest.lower() != expected_sha256.lower():
-                dest.unlink(missing_ok=True)
-                raise RuntimeError(
-                    f"sha256 mismatch for {dest.name}: expected {expected_sha256}, got {digest}"
-                )
+            # Verify with the strongest hash the entry has (sha512, else sha256).
             if expected_sha512 and digest512 and digest512.lower() != expected_sha512.lower():
                 dest.unlink(missing_ok=True)
                 raise RuntimeError(
-                    f"sha512 mismatch for {dest.name}: expected {expected_sha512}, got {digest512}"
+                    f"sha512 mismatch for {dest.name}: expected {expected_sha512[:16]}…, "
+                    f"found {digest512[:16]}…"
+                )
+            if (
+                not expected_sha512
+                and expected_sha256
+                and digest.lower() != expected_sha256.lower()
+            ):
+                dest.unlink(missing_ok=True)
+                raise RuntimeError(
+                    f"sha256 mismatch for {dest.name}: expected {expected_sha256[:16]}…, "
+                    f"found {digest[:16]}…"
                 )
             if expected_size is not None and total != expected_size:
                 logger.warning(
@@ -309,10 +349,10 @@ def _should_install_file(entry: dict[str, Any], *, server_side: bool = True) -> 
     # client-only even if the chambered build marks env=client.
     if _is_datapack_entry(entry):
         return True
-    env = str(entry.get("env") or "both").lower()
-    if server_side and env == "client":
+    side = entry_side(entry)
+    if server_side and side == "client":
         return False
-    if not server_side and env == "server":
+    if not server_side and side == "server":
         return False
     return True
 
@@ -364,11 +404,8 @@ async def install_manifest(
     excludes = list(manifest.get("excludes") or [])
     warnings = list(manifest.get("warnings") or [])
     unresolved_raw = list(manifest.get("unresolved") or [])
-    required_unresolved = [
-        u
-        for u in unresolved_raw
-        if not (isinstance(u, dict) and u.get("optional"))
-    ]
+    # Client-only and optional entries never block a server install.
+    required_unresolved = [u for u in unresolved_raw if server_needs(u)]
     unresolved = unresolved_raw
 
     # Ensure world datapacks folder exists and migrate any root-level leftovers.
@@ -381,14 +418,16 @@ async def install_manifest(
         labels = []
         for item in required_unresolved[:12]:
             if isinstance(item, dict):
+                label = str(
+                    item.get("name")
+                    or item.get("path")
+                    or item.get("slug")
+                    or item.get("project_id")
+                    or item
+                )
+                reason = item.get("reason")
                 labels.append(
-                    str(
-                        item.get("path")
-                        or item.get("slug")
-                        or item.get("project_id")
-                        or item.get("name")
-                        or item
-                    )
+                    f"{label} ({entry_side(item)}" + (f": {reason})" if reason else ")")
                 )
             else:
                 labels.append(str(item))
@@ -454,12 +493,12 @@ async def install_manifest(
                 )
                 continue
             if not _should_install_file(entry, server_side=True):
-                skipped.append({"path": entry.get("path"), "reason": f"env={entry.get('env')}"})
+                skipped.append({"path": entry.get("path"), "reason": "client_only", "side": "client"})
                 report_progress(
                     {
                         "type": "file_skip",
                         "path": entry.get("path"),
-                        "reason": f"env={entry.get('env')}",
+                        "reason": "client_only",
                         "index": index,
                     }
                 )
@@ -537,7 +576,7 @@ async def install_manifest(
                     )
                 installed.append({"path": rel, **result})
             except Exception as exc:  # noqa: BLE001
-                msg = f"{rel}: {exc}"
+                msg = f"{_label(entry)} ({entry_side(entry)}, {rel}): {exc}"
                 errors.append(msg)
                 report_progress({"type": "file_error", "path": rel, "error": str(exc)})
                 logger.exception("install failed for %s", rel)
@@ -583,10 +622,22 @@ async def install_manifest(
             "errors": len(errors),
         }
     )
+    missing_deps = [
+        d
+        for d in manifest.get("missing_dependencies") or []
+        if isinstance(d, dict) and d.get("side") in {"server", "both"}
+    ]
+    for d in missing_deps[:8]:
+        warnings.append(
+            f"{d.get('required_by') or 'a mod'} needs Modrinth project {d.get('project_id')} "
+            "on the server, and the build doesn't include it"
+        )
     return {
-        "ok": ok and not unresolved,
+        "ok": ok and not required_unresolved,
         "mode": mode,
         "build_id": manifest.get("build_id"),
+        "manifest_sha256": manifest.get("manifest_sha256"),
+        "shared_sha256": manifest.get("shared_sha256"),
         "minecraft_version": manifest.get("minecraft_version"),
         "loader": manifest.get("loader"),
         "installed": installed,

@@ -32,6 +32,9 @@ class ControlPlane:
         from cultagent.cloud.live_share import LiveSharePublisher
 
         self.live_share = LiveSharePublisher(app)
+        from cultagent.cloud.player_stats import PlayerStatsSync
+
+        self.player_stats = PlayerStatsSync(app, state_file=app.paths.root / "player_stats.json")
 
     @property
     def poll_interval(self) -> int:
@@ -220,6 +223,12 @@ class ControlPlane:
             except Exception as exc:  # noqa: BLE001
                 logger.debug("score batch flush failed: %s", exc)
                 summary["score_error"] = str(exc)
+
+            try:
+                summary["player_stats"] = await self.player_stats.tick(token)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("player stats sync failed: %s", exc)
+                summary["player_stats_error"] = str(exc)
 
             try:
                 live = await self.live_share.flush(token)

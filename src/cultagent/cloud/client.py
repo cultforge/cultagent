@@ -698,6 +698,15 @@ class CultForgeClient:
             json_body=body,
         )
 
+    async def post_player_stats(self, agent_token: str, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /v1/agent/guild/player-stats — stat snapshots + unlocks, idempotent by event_id."""
+        return await self._request(
+            "POST",
+            "/v1/agent/guild/player-stats",
+            agent_token=agent_token,
+            json_body=body,
+        )
+
     async def get_agent_commands_schema(
         self, agent_token: str
     ) -> dict[str, Any]:

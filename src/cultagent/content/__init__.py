@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from cultagent.content.install import entry_side, install_manifest, server_needs
+from cultagent.content.install import install_manifest, server_needs, server_skip_reason
 from cultagent.content.crash_resolve import resolve_mod_issues
 from cultagent.content.modrinth import (
     INDEX_NAME,
@@ -117,9 +117,10 @@ class BuildService:
         for entry in files:
             kind = str(entry.get("kind") or "file").lower()
             by_kind[kind] = by_kind.get(kind, 0) + 1
-            if entry.get("optional"):
+            skip = server_skip_reason(entry)
+            if skip == "optional":
                 optional_n += 1
-            if entry_side(entry) == "client":
+            elif skip == "client_only":
                 client_only += 1
             if not entry.get("sha256") and not entry.get("sha512"):
                 missing_hash += 1

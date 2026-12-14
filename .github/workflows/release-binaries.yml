@@ -1,16 +1,16 @@
 name: Release cf-agent binaries
 
-# RELEASE BRAKES (ranking 0.2.4 WIP): no auto publish on v* tags.
-# Produce binaries / GitHub Release only via workflow_dispatch until 0.2.4 ships.
+# Pushing a tag vX.Y.Z publishes the release: the tag must equal the version in pyproject.toml and
+# src/cultagent/__init__.py, pytest must pass on every platform, then the binaries, latest.json
+# (the self-update feed, sha256 per binary) and SHA256SUMS.txt go to the GitHub release, marked
+# Latest. Pull requests and manual runs build and test only; they never publish.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       include_darwin_amd64:
         description: "Also build Intel Mac on scarce macos-13 (often queues forever)"
-        type: boolean
-        default: false
-      publish_release:
-        description: "Create/update GitHub Release from this run (off by default while brakes are on)"
         type: boolean
         default: false
   pull_request:
@@ -18,6 +18,7 @@ on:
       - "src/**"
       - "tests/**"
       - "scripts/build_release.py"
+      - "scripts/merge_latest.py"
       - "pyproject.toml"
       - ".github/workflows/release-binaries.yml"
 
@@ -31,6 +32,22 @@ jobs:
     outputs:
       include: ${{ steps.set.outputs.include }}
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the version in code
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          init=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' src/cultagent/__init__.py)
+          echo "tag=$tag pyproject=$py __init__=$init"
+          if [ "$tag" != "v$py" ] || [ "$tag" != "v$init" ]; then
+            echo "::error::Tag $tag must equal v<version> in pyproject.toml ($py) and src/cultagent/__init__.py ($init)"
+            exit 1
+          fi
+
       - id: set
         shell: bash
         env:
@@ -46,6 +63,7 @@ jobs:
               {"os": "macos-14", "platform_key": "darwin-arm64"},
           ]
           # macos-13 (Intel) is opt-in only — GitHub runners are scarce and queue for hours.
+          # Without it latest.json gets a darwin-amd64 stub with no download (scripts/merge_latest.py).
           want_intel = os.environ.get("EVENT_NAME") == "workflow_dispatch" and (
               os.environ.get("INCLUDE_DARWIN_AMD64", "false").lower() in ("1", "true", "yes")
           )
@@ -145,6 +163,7 @@ jobs:
 
   merge-latest:
     if: github.event_name != 'pull_request'
+    # Runs only when every platform built and passed its tests.
     needs: build
     runs-on: ubuntu-22.04
     steps:
@@ -158,70 +177,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Merge latest.json + collect binaries
+      - name: Merge latest.json + collect binaries + SHA256SUMS
         env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_REF: ${{ github.ref }}
-        run: |
-          python <<'PY'
-          import json, os, shutil
-          from pathlib import Path
-          from datetime import datetime, timezone
-
-          root = Path("release-out")
-          root.mkdir(exist_ok=True)
-          platforms = {}
-          version = None
-          repo = os.environ.get("GITHUB_REPOSITORY", "CultForge/cultserve")
-          ref = os.environ.get("GITHUB_REF", "")
-          if ref.startswith("refs/tags/"):
-              tag = ref[len("refs/tags/") :]
-          else:
-              tag = None
-
-          for art in Path("artifacts").iterdir():
-              if not art.is_dir():
-                  continue
-              latest = art / "latest.json"
-              if latest.is_file():
-                  data = json.loads(latest.read_text(encoding="utf-8"))
-                  version = data.get("version") or version
-                  plats = data.get("platforms") or {}
-                  if isinstance(plats, dict):
-                      platforms.update(plats)
-              for f in art.glob("cf-agent-*"):
-                  if f.name == "latest.json":
-                      continue
-                  shutil.copy2(f, root / f.name)
-
-          if not version:
-              version = "0.0.0"
-          if not tag:
-              tag = f"v{version}"
-
-          base = f"https://github.com/{repo}/releases/download/{tag}"
-          # Rewrite filelinks to GitHub Release assets
-          for key, entry in list(platforms.items()):
-              if not isinstance(entry, dict):
-                  continue
-              name = entry.get("filename")
-              if name:
-                  entry = dict(entry)
-                  entry["filelink"] = f"{base}/{name}"
-                  platforms[key] = entry
-
-          flat = platforms.get("windows-amd64") or (next(iter(platforms.values())) if platforms else {})
-          out = {
-              "version": version,
-              "hash": flat.get("hash"),
-              "filelink": flat.get("filelink"),
-              "platform": "windows-amd64" if "windows-amd64" in platforms else next(iter(platforms), None),
-              "released_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "platforms": platforms,
-          }
-          (root / "latest.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-          print(json.dumps(out, indent=2))
-          PY
+          REPO: ${{ github.repository }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: python scripts/merge_latest.py artifacts release-out --repo "$REPO" ${TAG:+--tag "$TAG"}
 
       - name: Upload merged release bundle
         uses: actions/upload-artifact@v4
@@ -229,24 +189,16 @@ jobs:
           name: cf-agent-release-bundle
           path: release-out/*
 
-      - name: Resolve release tag from latest.json
-        id: rel
-        if: >
-          github.event_name == 'workflow_dispatch'
-          && github.event.inputs.publish_release == 'true'
-        run: |
-          VER=$(python -c "import json; print(json.load(open('release-out/latest.json'))['version'])")
-          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
-          echo "Resolved tag v${VER}"
-
-      - name: GitHub Release (manual publish only)
-        # Brakes: never auto-publish from tags; require workflow_dispatch + publish_release.
-        if: >
-          github.event_name == 'workflow_dispatch'
-          && github.event.inputs.publish_release == 'true'
+      - name: Publish the GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.rel.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
+          name: CultAgent ${{ github.ref_name }}
           files: release-out/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          # Agents read releases/latest/download/latest.json first, so this release must be Latest.
+          make_latest: "true"

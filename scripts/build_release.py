@@ -176,12 +176,10 @@ def _merge_latest(
         "filename": artifact.name,
         "size": artifact.stat().st_size,
     }
+    # No top-level hash/filelink: agents use those for any platform missing from `platforms`,
+    # so a one-platform feed would hand every other OS this binary.
     out = {
         "version": version,
-        "hash": f"sha256:{digest}",
-        "filelink": filelink,
-        "platform": platform_key,
-        "filename": artifact.name,
         "released_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "platforms": platforms,
     }

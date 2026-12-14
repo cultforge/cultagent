@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { ServerLayout } from "./layouts/ServerLayout";
 import { AdminPage } from "./pages/AdminPage";
+import { AdvancedPage } from "./pages/AdvancedPage";
 import { AutomationPage } from "./pages/AutomationPage";
 import { BackupsPage } from "./pages/BackupsPage";
 import { BuildsPage } from "./pages/BuildsPage";
@@ -15,6 +16,7 @@ import { ModsPage } from "./pages/ModsPage";
 import { NetworkPage } from "./pages/NetworkPage";
 import { NewServerPage } from "./pages/NewServerPage";
 import { ProfilesPage } from "./pages/ProfilesPage";
+import { ServerAdvancedPage } from "./pages/ServerAdvancedPage";
 import { ServerOverviewPage } from "./pages/ServerOverviewPage";
 import { ServersPage } from "./pages/ServersPage";
 import { SystemPage } from "./pages/SystemPage";
@@ -41,12 +43,14 @@ export default function App() {
           <Route path="metrics" element={<MetricsPage />} />
           <Route path="automation" element={<AutomationPage />} />
           <Route path="admin" element={<AdminPage />} />
+          <Route path="advanced" element={<ServerAdvancedPage />} />
         </Route>
         <Route path="network" element={<NetworkPage />} />
         <Route path="builds" element={<BuildsPage />} />
         <Route path="system" element={<SystemPage />} />
         <Route path="cloud" element={<CloudPage />} />
         <Route path="profiles" element={<ProfilesPage />} />
+        <Route path="advanced" element={<AdvancedPage />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Route>
     </Routes>

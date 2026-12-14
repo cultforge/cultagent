@@ -272,7 +272,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
       onClick={() => onChange(!checked)}
       className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40", checked ? "bg-accent" : "bg-white/[0.12]")}
     >
-      <span className={cn("absolute top-0.5 size-4 rounded-full bg-white transition-[left] duration-150", checked ? "left-[18px]" : "left-0.5")} />
+      <span className={cn("absolute top-0.5 size-4 rounded-full bg-[#fff] transition-[left] duration-150", checked ? "left-[18px]" : "left-0.5")} />
     </button>
   );
 }
@@ -281,7 +281,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 export function SaveBar({ dirty, saving, onDiscard, onSave, blocked, label = "Unsaved changes" }: { dirty: boolean; saving?: boolean; onDiscard: () => void; onSave: () => void; blocked?: string | null; label?: ReactNode }) {
   if (!dirty) return null;
   return (
-    <div role="status" className="sticky bottom-4 z-20 mx-auto mt-6 flex max-w-[920px] items-center gap-3 rounded-lg border border-line-2 bg-ink-3 py-2 pl-4 pr-2 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]">
+    <div role="status" className="cf-bottom-safe sticky bottom-4 z-20 mx-auto mt-6 flex max-w-[920px] items-center gap-3 rounded-lg border border-line-2 bg-ink-3 py-2 pl-4 pr-2 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]">
       <span className="size-1.5 shrink-0 rounded-full bg-warn" />
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg">
         {label}

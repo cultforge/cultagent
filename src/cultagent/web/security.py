@@ -116,3 +116,38 @@ class LocalOriginGuard:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+#: Who may show the panel in a frame: the panel itself and the CultForge Gen3 launcher
+#: (Tauri webview origins on Windows and macOS/Linux, plus its Vite dev server on 8892).
+PANEL_FRAME_ANCESTORS = (
+    "'self' http://tauri.localhost tauri://localhost http://127.0.0.1:8892 http://localhost:8892"
+)
+
+
+class PanelFrameHeaders:
+    """Adds ``Content-Security-Policy: frame-ancestors …`` to every HTML response.
+
+    Without it any site could frame the panel (clickjacking); with it only the panel and
+    the launcher can. JSON, assets and WebSockets are untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.csp = f"frame-ancestors {PANEL_FRAME_ANCESTORS}".encode("latin-1")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_csp(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"")
+                if ctype.lower().startswith(b"text/html"):
+                    headers.append((b"content-security-policy", self.csp))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_csp)

@@ -1,10 +1,13 @@
-"""playit.gg agent-key REST client (create/list/configure tunnels).
+"""playit.gg REST client: agent claim (no auth) and agent-key tunnel calls.
 
 Auth: ``Authorization: agent-key <hex secret>`` against ``https://api.playit.gg``.
+Envelope (playit-agent ``api_client``): ``{"status": "success"|"fail"|"error", "data": ...}``.
+``CULTAGENT_PLAYIT_API`` overrides the base URL (tests, local stubs), like playit's ``API_BASE``.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import httpx
@@ -15,20 +18,38 @@ DEFAULT_TUNNEL_NAME = "CultAgent Minecraft"
 MINECRAFT_JAVA = "minecraft-java"
 
 
+def api_base() -> str:
+    return (os.environ.get("CULTAGENT_PLAYIT_API") or PLAYIT_API).rstrip("/")
+
+
 class PlayitApiError(RuntimeError):
-    def __init__(self, message: str, *, path: str = "", payload: Any = None) -> None:
+    """``kind``: ``fail`` (typed refusal in ``code``), ``error``, ``http`` or ``offline``."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        path: str = "",
+        payload: Any = None,
+        kind: str = "error",
+        code: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.path = path
         self.payload = payload
+        self.kind = kind
+        self.code = code
 
 
-def _headers(secret: str) -> dict[str, str]:
-    return {
-        "Authorization": f"agent-key {secret}",
+def _headers(secret: str | None) -> dict[str, str]:
+    headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
         "User-Agent": USER_AGENT,
     }
+    if secret:
+        headers["Authorization"] = f"agent-key {secret}"
+    return headers
 
 
 def _unwrap(path: str, body: dict[str, Any]) -> Any:
@@ -36,6 +57,8 @@ def _unwrap(path: str, body: dict[str, Any]) -> Any:
     if status == "success":
         return body.get("data")
     data = body.get("data")
+    if status == "fail" and isinstance(data, str):
+        raise PlayitApiError(data, path=path, payload=body, kind="fail", code=data)
     if isinstance(data, dict) and data.get("error"):
         err = data["error"]
         details = data.get("details")
@@ -52,15 +75,25 @@ def _unwrap(path: str, body: dict[str, Any]) -> Any:
 
 async def _post(
     client: httpx.AsyncClient,
-    secret: str,
+    secret: str | None,
     path: str,
     payload: dict[str, Any] | None = None,
 ) -> Any:
-    resp = await client.post(
-        f"{PLAYIT_API}{path}",
-        headers=_headers(secret),
-        json=payload if payload is not None else {},
-    )
+    base = api_base()
+    try:
+        resp = await client.post(
+            f"{base}{path}",
+            headers=_headers(secret),
+            json=payload if payload is not None else {},
+        )
+    except httpx.TransportError as exc:  # DNS, refused, TLS, timeout
+        raise PlayitApiError(
+            f"cannot reach {base} ({exc.__class__.__name__})", path=path, kind="offline"
+        ) from exc
+    if resp.status_code == 429:
+        raise PlayitApiError(
+            "rate limited by playit.gg", path=path, kind="http", code="TooManyRequests"
+        )
     try:
         body = resp.json()
     except Exception as exc:  # noqa: BLE001
@@ -68,16 +101,30 @@ async def _post(
             f"HTTP {resp.status_code}: non-JSON response",
             path=path,
             payload=resp.text[:300],
+            kind="offline" if resp.status_code >= 500 else "http",
         ) from exc
     if not isinstance(body, dict):
         raise PlayitApiError(f"unexpected response: {body!r}"[:400], path=path)
-    if resp.status_code >= 400 and body.get("status") != "success":
-        # Prefer structured fail/error unwrap when present.
-        try:
-            return _unwrap(path, body)
-        except PlayitApiError:
-            raise
     return _unwrap(path, body)
+
+
+async def claim_setup(
+    client: httpx.AsyncClient, code: str, *, version: str, agent_type: str = "self-managed"
+) -> str:
+    """POST /claim/setup: WaitingForUserVisit | WaitingForUser | UserAccepted | UserRejected."""
+    data = await _post(
+        client, None, "/claim/setup", {"code": code, "agent_type": agent_type, "version": version}
+    )
+    return str(data)
+
+
+async def claim_exchange(client: httpx.AsyncClient, code: str) -> str:
+    """POST /claim/exchange: the agent secret key, once the user accepted the claim."""
+    data = await _post(client, None, "/claim/exchange", {"code": code})
+    key = data.get("secret_key") if isinstance(data, dict) else None
+    if not key:
+        raise PlayitApiError("claim exchange returned no secret_key", path="/claim/exchange")
+    return str(key)
 
 
 def agent_config_fields(*, host: str, port: int) -> dict[str, Any]:

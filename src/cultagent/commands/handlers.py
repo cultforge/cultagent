@@ -887,7 +887,30 @@ async def playit_setup(ctx: CommandContext) -> dict[str, Any]:
         open_browser=ctx.params.get("open_browser", True) is not False,
         wait_exchange=ctx.params.get("wait_exchange", True) is not False,
         exchange_timeout=float(timeout) if timeout is not None else 300,
+        claim=ctx.params.get("claim", True) is not False,
+        replace=bool(ctx.params.get("replace")),
     )
+
+
+async def playit_claim_start(ctx: CommandContext) -> dict[str, Any]:
+    """Start a playit claim and keep polling in the background (panel)."""
+    assert ctx.app is not None
+    await ctx.app.audit.record(actor_id=ctx.actor_id, operation="playit.claim.start")
+    timeout = float(ctx.params.get("timeout") or 600)
+    return await ctx.app.network.start_playit_claim(
+        replace=bool(ctx.params.get("replace")), timeout=timeout
+    )
+
+
+async def playit_claim_status(ctx: CommandContext) -> dict[str, Any]:
+    assert ctx.app is not None
+    return ctx.app.network.playit_claim_status()
+
+
+async def playit_claim_cancel(ctx: CommandContext) -> dict[str, Any]:
+    assert ctx.app is not None
+    await ctx.app.audit.record(actor_id=ctx.actor_id, operation="playit.claim.cancel")
+    return await ctx.app.network.cancel_playit_claim()
 
 
 async def playit_claim_wait(ctx: CommandContext) -> dict[str, Any]:
@@ -948,7 +971,7 @@ async def playit_secret(ctx: CommandContext) -> dict[str, Any]:
         operation="playit.secret",
         result="ok",
     )
-    return ctx.app.network.set_secret(str(secret))
+    return await ctx.app.network.set_secret(str(secret))
 
 
 async def playit_logs(ctx: CommandContext) -> dict[str, Any]:
@@ -1312,6 +1335,9 @@ def register_all(registry: CommandRegistry) -> None:
     registry.register("network.use", network_use)
     registry.register("playit.setup", playit_setup)
     registry.register("playit.claim.wait", playit_claim_wait)
+    registry.register("playit.claim.start", playit_claim_start)
+    registry.register("playit.claim.status", playit_claim_status)
+    registry.register("playit.claim.cancel", playit_claim_cancel)
     registry.register("playit.reset", playit_reset)
     registry.register("playit.start", playit_start)
     registry.register("playit.stop", playit_stop)

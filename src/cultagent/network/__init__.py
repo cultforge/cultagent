@@ -96,15 +96,24 @@ class PlayitProvider(NetworkProvider):
             else:
                 self.agent.target_port = int(target)
         if "target_host" in options:
-            self.agent.target_host = str(options["target_host"])
+            host = str(options["target_host"] or "").strip()
+            if not host or any(c.isspace() for c in host) or "/" in host:
+                raise ValueError("target host must be a host name or IP address")
+            self.agent.target_host = host
         if "target_port" in options:
-            self.agent.target_port = int(options["target_port"])
+            port = int(options["target_port"])
+            if not 1 <= port <= 65535:
+                raise ValueError("target port must be between 1 and 65535")
+            self.agent.target_port = port
         if "enabled" in options:
             self.agent.enabled = bool(options["enabled"])
         if "auto_start" in options:
             self.agent.auto_start = bool(options["auto_start"])
         if "binary_path" in options:
-            self.agent.binary_override = str(options["binary_path"] or "")
+            binary = str(options["binary_path"] or "").strip()
+            if binary and not Path(binary).expanduser().is_file():
+                raise ValueError(f"no playit binary at {binary}")
+            self.agent.binary_override = binary
         if "secret" in options and options["secret"]:
             self.agent.write_secret(str(options["secret"]))
         self.agent._save_state()  # noqa: SLF001
@@ -134,6 +143,8 @@ class NetworkManager:
             self.playit.target_host = str(state["target_host"])
         if state.get("target_port"):
             self.playit.target_port = int(state["target_port"])
+        if state.get("binary_override"):
+            self.playit.binary_override = str(state["binary_override"])
         if "auto_start" in state:
             self.playit.auto_start = bool(state["auto_start"])
         if "enabled" in state and not playit_cfg.enabled:
@@ -199,7 +210,8 @@ class NetworkManager:
         self.playit._save_state(active_provider=provider_name)  # noqa: SLF001
 
     async def configure(self, options: dict[str, Any]) -> dict[str, Any]:
-        provider = str(options.get("provider") or self.active_name)
+        # target_provider configures a provider without switching to it (panel advanced).
+        provider = str(options.get("target_provider") or options.get("provider") or self.active_name)
         if provider in self.providers:
             await self.providers[provider].configure(options)
             if options.get("use") or options.get("activate"):
@@ -209,25 +221,23 @@ class NetworkManager:
     async def install_playit(self, *, force: bool = False) -> dict[str, Any]:
         return await self.playit.install(force=force)
 
-    async def setup_playit(
-        self,
-        *,
-        force: bool = False,
-        open_browser: bool = True,
-        wait_exchange: bool = True,
-        exchange_timeout: float = 300,
-    ) -> dict[str, Any]:
-        return await self.playit.setup(
-            force=force,
-            open_browser=open_browser,
-            wait_exchange=wait_exchange,
-            exchange_timeout=exchange_timeout,
-        )
+    async def setup_playit(self, **kwargs: Any) -> dict[str, Any]:
+        return await self.playit.setup(**kwargs)
 
     async def wait_playit_claim(
         self, code: str | None = None, *, timeout: float = 300
     ) -> dict[str, Any]:
         return await self.playit.wait_claim(code, timeout=timeout)
+
+    async def start_playit_claim(self, *, replace: bool = False, timeout: float = 600) -> dict[str, Any]:
+        """Panel claim: register a code, keep polling playit in the background."""
+        return await self.playit.claim_begin(replace=replace, timeout=timeout, background=True)
+
+    def playit_claim_status(self) -> dict[str, Any]:
+        return self.playit.claim_status()
+
+    async def cancel_playit_claim(self) -> dict[str, Any]:
+        return await self.playit.claim_cancel(reason="cancelled from the panel")
 
     async def reset_playit(self) -> dict[str, Any]:
         result = await self.playit.reset()
@@ -246,8 +256,10 @@ class NetworkManager:
     async def stop_playit(self) -> dict[str, Any]:
         return await self.playit.stop()
 
-    def set_secret(self, secret: str) -> dict[str, Any]:
+    async def set_secret(self, secret: str) -> dict[str, Any]:
         self.playit.write_secret(secret)
+        # A pasted secret wins over a claim still polling (it would overwrite it).
+        await self.playit.claim_cancel(reason="a secret was pasted instead")
         return {"ok": True, "has_secret": True, "secret_path": str(self.playit.secret_path)}
 
     def playit_logs(self, *, limit: int = 80) -> dict[str, Any]:

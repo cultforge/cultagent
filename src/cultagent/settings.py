@@ -176,3 +176,13 @@ def write_example_config(dest: Path) -> None:
         dest.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
     else:
         dest.write_text(yaml.safe_dump(AgentConfig().model_dump()), encoding="utf-8")
+
+
+def config_file_path(path: Path | None = None) -> Path:
+    """The config.yaml the agent reads (or would create): explicit, first found, else default."""
+    if path is not None:
+        return path
+    for candidate in config_search_paths():
+        if candidate.is_file():
+            return candidate
+    return default_config_dir() / "config.yaml"

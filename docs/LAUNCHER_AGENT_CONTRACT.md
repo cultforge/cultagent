@@ -321,6 +321,7 @@ Agent (not you) writes: heartbeat, telemetry, command **result**, workload repor
 3. While `cf-agent run` is up, every ~15s it: heartbeat, pull bindings, **poll commands**, report workloads, post telemetry/tunnel.
 4. If the API advertises WebSocket, same commands arrive as `{ "type": "command", "id", "action", "payload", "actor_user_id" }`. You still only enqueue; you don’t speak that WS.
 5. Local dash `http://127.0.0.1:8720/panel` is the **same PC** full UI (files, JVM, live console). Optional “Host on this PC” = open that URL. It is **not** your sidecar API.
+6. Embedding the local panel: frame `http://127.0.0.1:<local.bind_port>/panel/dashboard?embed=1&theme=dark|light` (`/` redirects there and keeps the query). Embed mode hides the panel's brand header, keeps its sidebar, survives in-panel navigation (sessionStorage) and keeps the bottom-right 64 px clear. Panel HTML sends `Content-Security-Policy: frame-ancestors 'self' http://tauri.localhost tauri://localhost http://127.0.0.1:8892 http://localhost:8892`; no other site can frame it. Detect the agent with `GET /health` → `{"ok":true,"service":"cultagent-local","version":…}` from the Tauri/Rust side (no `Origin`); a webview `fetch` from another origin gets 403 `cross_origin` by design.
 
 If bind exists but `local_server_id` is missing, enqueue `server.list` (or provision) before start.
 

@@ -5,9 +5,10 @@
  */
 import { useEffect, useState, type ComponentType } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { Boxes, Cloud, Cpu, FileStack, LayoutDashboard, MemoryStick, Network, Plus, Server, Settings2, X } from "lucide-react";
+import { Boxes, Cloud, Cpu, FileStack, LayoutDashboard, MemoryStick, Network, Plus, Server, Settings2, SlidersHorizontal, X } from "lucide-react";
 import { cultApi, flatMetrics, normalizeState } from "../lib/api";
 import { cn } from "../lib/cn";
+import { EMBED } from "../lib/embed";
 import { useFleet } from "../hooks/useFleet";
 import { isCrashed, isRunning, SERVER_TABS } from "../lib/servers";
 import { DOT, type KitTone } from "./kit";
@@ -56,6 +57,7 @@ const SECTION_LABELS: Record<string, string> = {
   system: "System",
   cloud: "Cloud link",
   profiles: "Config profiles",
+  advanced: "Advanced",
 };
 
 export function Shell() {
@@ -114,6 +116,8 @@ export function Shell() {
   return (
     <div className="flex h-full min-h-0 bg-void">
       <nav aria-label="Panel" className="flex w-[232px] shrink-0 flex-col border-r border-line bg-ink-1">
+        {/* In the launcher's frame its own chrome carries the brand. */}
+        {!EMBED && (
         <Link to="/dashboard" className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3.5 !text-fg">
           <span className="grid size-7 shrink-0 place-items-center overflow-hidden rounded-md border border-line-2 bg-ink-3">
             <img src="/static/img/logo-disc.png" alt="" className="size-4 object-contain" />
@@ -123,6 +127,7 @@ export function Shell() {
             <span className="block truncate text-[11px] text-fg-3">{host.name || "Local panel"}</span>
           </span>
         </Link>
+        )}
         <div className="border-b border-line px-2 py-2">
           <Link to="/cloud" className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-white/[0.035]">
             <span className={cn("size-2 shrink-0 rounded-full", DOT[nodeTone])} />
@@ -166,6 +171,7 @@ export function Shell() {
           <Group label="Agent">
             <SideLink to="/cloud" label="Cloud link" Icon={Cloud} />
             <SideLink to="/system" label="System" Icon={Settings2} />
+            <SideLink to="/advanced" label="Advanced" Icon={SlidersHorizontal} />
           </Group>
         </div>
         <div className="border-t border-line p-2">
@@ -223,7 +229,7 @@ export function Shell() {
         </main>
 
         {flash && (
-          <div role="status" className={cn("absolute bottom-4 right-4 z-40 flex max-w-[420px] items-start gap-2.5 rounded-lg border bg-ink-3 py-2.5 pl-3.5 pr-2 text-[12.5px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]", flash.ok ? "border-line-2" : "border-bad/40")}>
+          <div role="status" className={cn("cf-bottom-safe absolute bottom-4 right-4 z-40 flex max-w-[420px] items-start gap-2.5 rounded-lg border bg-ink-3 py-2.5 pl-3.5 pr-2 text-[12.5px] shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]", flash.ok ? "border-line-2" : "border-bad/40")}>
             <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", flash.ok ? "bg-ok" : "bg-bad")} />
             <span className="min-w-0 flex-1 break-words text-fg">{flash.msg}</span>
             <button type="button" aria-label="Dismiss" onClick={() => setFlash(null)} className="grid size-5 shrink-0 place-items-center rounded text-fg-3 hover:bg-white/[0.06] hover:text-fg">

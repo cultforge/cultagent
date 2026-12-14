@@ -84,7 +84,7 @@ export function AdminPage() {
             Stop
           </Button>
           <span className="mx-1 h-5 w-px bg-line" />
-          <Button gate="POST /v1/servers/{id}/eula" variant="ghost" loading={eulaBusy} onClick={acceptEula} title="Writes eula=true. Minecraft will not start until the EULA is accepted.">
+          <Button gate="POST /v1/servers/{id}/eula" variant="ghost" loading={eulaBusy} onClick={acceptEula} title="I have read Mojang's Minecraft EULA (aka.ms/MinecraftEULA) and accept it. Writes eula=true and records who accepted.">
             Accept Minecraft EULA
           </Button>
           <span className="ml-auto text-[11.5px] text-fg-3">Stop and restart wait half a second so a mis-click can be caught.</span>

@@ -69,7 +69,6 @@ export function NewServerPage() {
     minecraft_version: "1.20.1",
     loader: "paper",
     download: true,
-    accept_eula: true,
     start_now: true,
     auto_start: false,
     jvm_preset: "",
@@ -86,7 +85,6 @@ export function NewServerPage() {
   const [cloneName, setCloneName] = useState("");
   const [clonePort, setClonePort] = useState(25565);
   const [cloneDownload, setCloneDownload] = useState(true);
-  const [cloneEula, setCloneEula] = useState(true);
 
   // Build
   const [builds, setBuilds] = useState<GuildBuild[]>([]);
@@ -210,7 +208,6 @@ export function NewServerPage() {
         minecraft_version: form.minecraft_version.trim() || null,
         loader: form.loader,
         download: form.download,
-        accept_eula: form.accept_eula,
         auto_start: form.auto_start,
       });
       const sid = res.data?.server_id;
@@ -259,7 +256,6 @@ export function NewServerPage() {
         name: cloneName.trim() || undefined,
         port: clonePort,
         download: cloneDownload,
-        accept_eula: cloneEula,
       });
       const sid = String(res.data?.local_server_id || "");
       if (!sid) throw new Error("Clone succeeded but local_server_id missing");
@@ -478,7 +474,6 @@ export function NewServerPage() {
                 {(
                   [
                     ["download", "Download server files now"],
-                    ["accept_eula", "Accept Minecraft EULA"],
                     ["start_now", "Start when ready"],
                     ["auto_start", "Auto-start with CultAgent"],
                   ] as const
@@ -611,14 +606,6 @@ export function NewServerPage() {
               onChange={(e) => setCloneDownload(e.target.checked)}
             />
             Download / install platform files
-          </label>
-          <label className="flex items-center gap-2.5 text-[13px]">
-            <input
-              type="checkbox"
-              checked={cloneEula}
-              onChange={(e) => setCloneEula(e.target.checked)}
-            />
-            Accept Minecraft EULA
           </label>
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => { setPath(null); setStep(0); }}>

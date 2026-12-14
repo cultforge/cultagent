@@ -230,6 +230,7 @@ ROLE_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "server.list",
         "server.status",
         "server.start",
+        "server.eula.accept",
         "server.stop",
         "server.restart",
         "server.console.read",

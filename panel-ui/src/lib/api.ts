@@ -69,6 +69,7 @@ export type ServerDetail = {
   uptime_label?: string;
   mod_count?: number;
   players?: LivePlayer[];
+  eula?: { accepted: boolean; url: string; accepted_by?: string; accepted_at?: string; via?: string };
 };
 
 export type NetworkStatus = {
@@ -341,7 +342,6 @@ export const cultApi = {
     name?: string;
     port?: number;
     download?: boolean;
-    accept_eula?: boolean;
   }) =>
     cultApi.command("server.clone", params as Record<string, unknown>).then((res) => {
       if (!res.ok) throw new Error(String(res.error || "clone failed"));
@@ -368,7 +368,6 @@ export const cultApi = {
     loader?: string;
     port?: number;
     download?: boolean;
-    accept_eula?: boolean;
     auto_start?: boolean;
   }) =>
     api<{ ok: boolean; data?: ServerRecord }>("/v1/servers", {
@@ -430,7 +429,7 @@ export const cultApi = {
   action: (id: string, act: "start" | "stop" | "restart") =>
     api(`/v1/servers/${id}/${act}`, {
       method: "POST",
-      body: act === "start" ? JSON.stringify({ accept_eula: true }) : "{}",
+      body: "{}",
     }),
   consoleRead: (id: string, limit = 80) =>
     api<{ ok: boolean; data?: { lines?: Array<string | { text?: string }> } }>(
@@ -614,8 +613,9 @@ export const cultApi = {
     api<{ ok: boolean; data?: { mods?: ModItem[] }; mods?: ModItem[] }>(
       `/v1/servers/${id}/mods`,
     ),
-  acceptEula: (id: string) =>
-    api(`/v1/servers/${id}/eula`, { method: "POST", body: "{}" }),
+  // Explicit user action only: records who accepted Mojang's EULA and when.
+  acceptEula: (id: string, start = false) =>
+    api(`/v1/servers/${id}/eula`, { method: "POST", body: JSON.stringify({ accept: true, start }) }),
 };
 
 /* ---- Player automation and missions (src/cultagent/automation/web.py) ---- */

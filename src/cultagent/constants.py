@@ -58,6 +58,7 @@ COMMANDS = (
     "server.list",
     "server.status",
     "server.start",
+    "server.eula.accept",
     "server.stop",
     "server.restart",
     "server.console.read",

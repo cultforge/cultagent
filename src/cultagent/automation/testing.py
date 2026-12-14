@@ -397,9 +397,13 @@ class FakeBridge:
             sent = await self._runtime.executor.pump() if self.connected else 0
             moved += await self.flush()
             if not moved and not sent and not self.to_agent:
-                # Let background join hooks run far enough to send their queries.
+                # Let background join hooks run far enough to send their queries; their store
+                # reads run on a worker thread, so a few bare yields are not enough on slow CI.
                 for _ in range(5):
                     await asyncio.sleep(0)
+                deadline = time.monotonic() + 2.0
+                while not self.to_agent and self._runtime._background and time.monotonic() < deadline:
+                    await asyncio.sleep(0.005)
                 if not self.to_agent:
                     break
 

@@ -784,7 +784,6 @@ def create_web_app(agent: CultAgentApp):
                 minecraft_version=body.get("minecraft_version"),
                 loader=body.get("loader") or "vanilla",
                 port=int(body.get("port") or 25565),
-                accept_eula=bool(body.get("accept_eula")),
                 download_jar=bool(body.get("download")),
             )
             if body.get("auto_start"):
@@ -824,6 +823,7 @@ def create_web_app(agent: CultAgentApp):
                 "uptime_label": _uptime_label(status.uptime_seconds),
                 "mod_count": mod_count,
                 "players": players,
+                "eula": await agent.servers.eula_state(sid),
             }
         )
 
@@ -881,11 +881,24 @@ def create_web_app(agent: CultAgentApp):
 
     async def api_server_eula(request: Request) -> JSONResponse:
         sid = request.path_params["server_id"]
+        if request.method == "GET":
+            try:
+                return JSONResponse({"ok": True, "data": await agent.servers.eula_state(sid)})
+            except KeyError:
+                return JSONResponse({"ok": False, "error": "unknown server"}, status_code=404)
         try:
-            data = await agent.servers.accept_eula(sid)
-            return JSONResponse({"ok": True, "data": data})
-        except Exception as exc:  # noqa: BLE001
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+            body = await request.json()
+        except Exception:  # noqa: BLE001
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        # Explicit only: the panel's Accept button sends accept=true.
+        result = await agent.dispatch(
+            "server.eula.accept",
+            params={"accept": body.get("accept") is True, "start": bool(body.get("start")), "via": "panel"},
+            resource_id=sid,
+            actor_id=LOCAL_PANEL_ACTOR,
+        )
+        return JSONResponse(result, status_code=200 if result.get("ok") else 400)
 
     async def api_server_config(request: Request) -> JSONResponse:
         from cultagent.config import (
@@ -1265,17 +1278,15 @@ def create_web_app(agent: CultAgentApp):
                     action = str(raw.get("action") or "").lower()
                     if action == "start":
                         try:
-                            await agent.dispatch(
-                                "server.start",
-                                resource_id=sid,
-                                params={"accept_eula": bool(raw.get("accept_eula", True))},
-                            )
+                            res = await agent.dispatch("server.start", resource_id=sid)
                             st = await agent.servers.status(sid)
                             await websocket.send_json(
                                 {
                                     "type": "control_ack",
                                     "action": "start",
-                                    "ok": True,
+                                    "ok": bool(res.get("ok")),
+                                    "error": res.get("error"),
+                                    "eula_required": bool((res.get("data") or {}).get("eula_required")),
                                     "state": getattr(st.state, "value", str(st.state)),
                                 }
                             )
@@ -1380,7 +1391,7 @@ def create_web_app(agent: CultAgentApp):
             methods=["GET", "POST"],
         ),
         Route("/v1/servers/{server_id}/mods", api_server_mods),
-        Route("/v1/servers/{server_id}/eula", api_server_eula, methods=["POST"]),
+        Route("/v1/servers/{server_id}/eula", api_server_eula, methods=["GET", "POST"]),
         Route(
             "/v1/servers/{server_id}/config",
             api_server_config,

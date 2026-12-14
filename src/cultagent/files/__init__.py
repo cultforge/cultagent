@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +19,42 @@ _BACKUP_SKIP_DIR_NAMES = {
     "crash-reports",
     ".cache",
 }
+
+_PARTIAL_SUFFIX = ".partial"
+# Windows: ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33) surface as PermissionError.
+_LOCK_RETRIES = 5
+_LOCK_RETRY_DELAY = 0.4
+
+
+def _zip_file(zf: zipfile.ZipFile, path: Path, arcname: str) -> bool:
+    """Add one file; retry while Windows reports it locked. False if it vanished.
+
+    The source is opened and its first chunk read before the zip entry is started, so a
+    retry never leaves half an entry behind. A lock that appears mid-file fails the backup.
+    """
+    for attempt in range(_LOCK_RETRIES):
+        try:
+            fh = path.open("rb")
+            try:
+                first = fh.read(1 << 20)
+            except BaseException:
+                fh.close()
+                raise
+            break
+        except FileNotFoundError:
+            return False  # deleted by the running server after the directory scan
+        except PermissionError as exc:
+            if attempt == _LOCK_RETRIES - 1:
+                raise PermissionError(f"{arcname} is locked by another process: {exc}") from exc
+            time.sleep(_LOCK_RETRY_DELAY * (attempt + 1))
+    with fh:
+        info = zipfile.ZipInfo.from_file(path, arcname)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with zf.open(info, "w") as out:
+            out.write(first)
+            shutil.copyfileobj(fh, out, 1 << 20)
+    return True
+
 
 # Server-root folders that get pinned + a special UI kind (lower = higher).
 _IMPORTANT_FOLDER_KIND: dict[str, str] = {
@@ -180,7 +218,7 @@ class BackupManager:
     def list_backups(self, server_id: str | None = None) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         for path in sorted(self.backups_dir.glob("**/*")):
-            if not path.is_file():
+            if not path.is_file() or path.name.endswith(_PARTIAL_SUFFIX):
                 continue
             if server_id and server_id not in path.name:
                 continue
@@ -204,23 +242,37 @@ class BackupManager:
             raise FileNotFoundError(source)
 
         logger.info("Creating zip backup %s from %s", dest, source)
-        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            if source.is_file():
-                zf.write(source, arcname=source.name)
-            else:
-                for path in source.rglob("*"):
-                    if path.is_dir():
-                        continue
-                    rel_parts = path.relative_to(source).parts
-                    if any(part in _BACKUP_SKIP_DIR_NAMES for part in rel_parts[:-1]):
-                        continue
-                    zf.write(path, arcname=str(path.relative_to(source)))
+        # Build under a .partial name and rename only when complete, so a failed backup
+        # never leaves a zip that looks valid.
+        tmp = dest.with_name(dest.name + _PARTIAL_SUFFIX)
+        skipped: list[str] = []
+        try:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                if source.is_file():
+                    _zip_file(zf, source, source.name)
+                else:
+                    for path in sorted(source.rglob("*")):
+                        if path.is_dir():
+                            continue
+                        rel = path.relative_to(source)
+                        if any(part in _BACKUP_SKIP_DIR_NAMES for part in rel.parts[:-1]):
+                            continue
+                        if path.name.lower().endswith(".lock"):
+                            skipped.append(rel.as_posix())
+                            continue
+                        if not _zip_file(zf, path, rel.as_posix()):
+                            skipped.append(rel.as_posix())
+            os.replace(tmp, dest)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
         return {
             "path": str(dest),
             "server_id": server_id,
             "size": dest.stat().st_size,
             "format": "zip",
+            "skipped": skipped,
         }
 
     def restore_backup(

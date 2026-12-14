@@ -148,7 +148,6 @@ async def refresh_server_from_manifest(
         include_optional=include_optional,
         install_platform=install_platform,
         force_platform=False,
-        accept_eula=True,
         resolve_deps=resolve_deps,
     )
     manifest = await app.builds.get_manifest(str(bid))

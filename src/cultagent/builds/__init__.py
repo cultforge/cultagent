@@ -144,7 +144,6 @@ class BuildsOrchestrator:
                 name,
                 minecraft_version=str(mc) if mc else None,
                 loader=str(loader) if loader else None,
-                accept_eula=False,
             )
             local_server_id = record.server_id
 
@@ -184,7 +183,6 @@ class BuildsOrchestrator:
                 local_server_id,
                 include_optional=include_optional,
                 install_platform=True,
-                accept_eula=True,
             )
             # Report workload linkage back to cloud.
             try:
@@ -231,7 +229,6 @@ class BuildsOrchestrator:
         include_optional: bool = False,
         install_platform: bool = True,
         force_platform: bool = False,
-        accept_eula: bool = True,
         loader_version: str | None = None,
         resolve_deps: bool = False,
     ) -> dict[str, Any]:
@@ -263,9 +260,6 @@ class BuildsOrchestrator:
             or manifest.get("neoforge_version")
         )
         pin_s = str(pin) if pin else None
-
-        if accept_eula:
-            await self.app.servers.accept_eula(server_id)
 
         platform_info: dict[str, Any] | None = None
         if install_platform and mc:

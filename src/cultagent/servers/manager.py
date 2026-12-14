@@ -10,10 +10,11 @@ import shutil
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cultagent.servers.eula import is_eula_accepted, write_eula
+from cultagent.servers.eula import EULA_URL, EulaRequired, is_eula_accepted, write_eula
 from cultagent.servers.install import (
     bootstrap_server_dir,
     download_server_jar,
@@ -195,7 +196,6 @@ class ServerManager:
         minecraft_version: str | None = None,
         loader: str | None = "vanilla",
         port: int = 25565,
-        accept_eula: bool = False,
         download_jar: bool = False,
         jvm_args: str = "-Xms1G -Xmx2G",
         server_id: str | None = None,
@@ -221,7 +221,7 @@ class ServerManager:
             jvm_args=jvm_args,
             java_path=self.default_java_path,
         )
-        bootstrap_server_dir(record, accept_eula=accept_eula)
+        bootstrap_server_dir(record)
         if download_jar:
             if not minecraft_version:
                 raise ValueError("minecraft_version required when download_jar=True")
@@ -304,12 +304,34 @@ class ServerManager:
             "kept_files": bool(path.exists()) if not files_deleted else False,
         }
 
-    async def accept_eula(self, server_id: str) -> dict[str, Any]:
+    async def accept_eula(
+        self, server_id: str, *, actor_id: str | None = None, via: str = ""
+    ) -> dict[str, Any]:
+        """Write eula=true and record who accepted and when. Only for an explicit user action."""
         record = await self.get(server_id)
         if record is None:
             raise KeyError(f"unknown server: {server_id}")
         write_eula(Path(record.path), accepted=True)
-        return {"server_id": server_id, "eula": True}
+        accepted = {
+            "accepted_by": actor_id or "local",
+            "accepted_at": datetime.now(UTC).isoformat(),
+            "via": via or "unknown",
+            "url": EULA_URL,
+        }
+        record.metadata = {**(record.metadata or {}), "eula": accepted}
+        await self.update_record(record)
+        logger.info("EULA accepted for %s by %s via %s", server_id, accepted["accepted_by"], via)
+        return {"server_id": server_id, "eula": True, **accepted}
+
+    async def eula_state(self, server_id: str) -> dict[str, Any]:
+        record = await self.get(server_id)
+        if record is None:
+            raise KeyError(f"unknown server: {server_id}")
+        return {
+            "accepted": is_eula_accepted(Path(record.path)),
+            "url": EULA_URL,
+            **((record.metadata or {}).get("eula") or {}),
+        }
 
     async def install_vanilla(self, server_id: str, version: str | None = None) -> dict[str, Any]:
         return await self.install_loader(server_id, loader="vanilla", version=version)
@@ -358,7 +380,7 @@ class ServerManager:
             raise KeyError(f"unknown server: {server_id}")
         return self._proc(record).status()
 
-    async def start(self, server_id: str, *, accept_eula: bool = False) -> dict[str, Any]:
+    async def start(self, server_id: str) -> dict[str, Any]:
         record = await self.get(server_id)
         if record is None:
             raise KeyError(f"unknown server: {server_id}")
@@ -367,13 +389,9 @@ class ServerManager:
                 f"missing executable {record.executable} in {record.path} — "
                 "run install or place a jar"
             )
-        if accept_eula:
-            write_eula(Path(record.path), accepted=True)
+        # Never accept here: the server would otherwise write eula=false and exit at first launch.
         if not is_eula_accepted(Path(record.path)):
-            raise PermissionError(
-                "Minecraft EULA not accepted — pass accept_eula=true or run "
-                "`cf-agent eula-accept <server_id>`"
-            )
+            raise EulaRequired(server_id)
 
         proc = self._proc(record)
         extra_env = await self._launch_env(record) if self.launch_env_providers else None

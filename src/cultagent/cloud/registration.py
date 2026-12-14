@@ -212,49 +212,70 @@ class RegistrationService:
             if on_prompt:
                 on_prompt(prompt)
 
-            session_jwt = (approve_jwt or "").strip() or None
-            if not session_jwt:
+            async def _poll() -> AgentIdentity:
+                nonlocal interval
+                deadline = asyncio.get_event_loop().time() + max(30, expires_in)
+                while asyncio.get_event_loop().time() < deadline:
+                    await asyncio.sleep(max(1, min(interval, 3)))
+                    polled = await self.client.device_token(device_code=device_code)
+                    pdata = polled.get("data") if isinstance(polled.get("data"), dict) else polled
+                    state = str(pdata.get("state") or "")
+                    if state == "pending":
+                        interval = int(pdata.get("interval") or interval)
+                        continue
+                    if state == "denied":
+                        raise CloudError("Device login was denied in CultForge.")
+                    if state == "expired":
+                        raise CloudError("Device login expired — run cf-agent login again.")
+                    if state == "approved":
+                        node = pdata.get("node")
+                        token = pdata.get("agent_token")
+                        if not isinstance(node, dict) or not token:
+                            raise CloudError("Approved device login missing node/token")
+                        return apply_registration(
+                            self.store, identity, node=node, agent_token=str(token)
+                        )
+                    raise CloudError(f"Unexpected device login state: {state}")
+                raise CloudError("Timed out waiting for CultForge approval.")
+
+            async def _approve_here() -> None:
+                session_jwt = (approve_jwt or "").strip() or None
+                if not session_jwt:
+                    try:
+                        captured = await capture_oauth_session(
+                            auth_base=auth_base,
+                            provider=oauth_provider,
+                            open_browser=open_browser,
+                            timeout_seconds=float(max(60, expires_in)),
+                        )
+                    except BrowserAuthError as exc:
+                        raise CloudError(str(exc)) from exc
+                    session_jwt = captured.token
                 try:
-                    captured = await capture_oauth_session(
-                        auth_base=auth_base,
-                        provider=oauth_provider,
-                        open_browser=open_browser,
-                        timeout_seconds=float(max(60, expires_in)),
+                    await self.client.device_approve(
+                        session_jwt, user_code=user_code, guild_id=guild_id
                     )
-                except BrowserAuthError as exc:
-                    raise CloudError(str(exc)) from exc
-                session_jwt = captured.token
+                except CloudError as exc:
+                    # 400 = code already approved elsewhere (launcher / web page): keep polling.
+                    if exc.status_code != 400:
+                        raise
 
-            await self.client.device_approve(
-                session_jwt,
-                user_code=user_code,
-                guild_id=guild_id,
-            )
-
-            deadline = asyncio.get_event_loop().time() + max(30, expires_in)
-            while asyncio.get_event_loop().time() < deadline:
-                await asyncio.sleep(max(1, min(interval, 3)))
-                polled = await self.client.device_token(device_code=device_code)
-                pdata = polled.get("data") if isinstance(polled.get("data"), dict) else polled
-                state = str(pdata.get("state") or "")
-                if state == "pending":
-                    interval = int(pdata.get("interval") or interval)
-                    continue
-                if state == "denied":
-                    raise CloudError("Device login was denied in CultForge.")
-                if state == "expired":
-                    raise CloudError("Device login expired — run cf-agent login again.")
-                if state == "approved":
-                    node = pdata.get("node")
-                    token = pdata.get("agent_token")
-                    if not isinstance(node, dict) or not token:
-                        raise CloudError("Approved device login missing node/token")
-                    return apply_registration(
-                        self.store, identity, node=node, agent_token=str(token)
-                    )
-                raise CloudError(f"Unexpected device login state: {state}")
-
-            raise CloudError("Timed out waiting for CultForge approval.")
+            # Poll from the start so an approval from the launcher or the web page
+            # finishes the login even while the browser sign-in is still waiting.
+            poll_task = asyncio.ensure_future(_poll())
+            approve_task = asyncio.ensure_future(_approve_here())
+            try:
+                done, _ = await asyncio.wait(
+                    {poll_task, approve_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if poll_task not in done:
+                    approve_task.result()  # browser sign-in failed: surface its error
+                return await poll_task
+            finally:
+                for task in (poll_task, approve_task):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(poll_task, approve_task, return_exceptions=True)
         except Exception:
             identity.status = AgentStatus.UNREGISTERED
             self.store.save_identity(identity)

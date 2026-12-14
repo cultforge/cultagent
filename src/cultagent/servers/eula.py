@@ -1,10 +1,27 @@
-"""EULA helpers for Minecraft Java servers."""
+"""EULA helpers for Minecraft Java servers.
+
+CultAgent never accepts Mojang's EULA on its own: a person accepts it through the
+explicit ``server.eula.accept`` action (panel, CLI or cloud), which records who and when.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 EULA_FILE = "eula.txt"
+# The link Mojang's own eula.txt points at.
+EULA_URL = "https://aka.ms/MinecraftEULA"
+
+
+class EulaRequired(PermissionError):
+    """Start refused: the server's eula.txt is not ``eula=true``."""
+
+    def __init__(self, server_id: str) -> None:
+        self.server_id = server_id
+        super().__init__(
+            f"Minecraft EULA not accepted for {server_id}. Read {EULA_URL}, then accept it "
+            f"(panel: Accept on the server page; CLI: `cf-agent eula-accept {server_id}`)"
+        )
 
 
 def eula_path(server_dir: Path) -> Path:
@@ -30,7 +47,7 @@ def write_eula(server_dir: Path, *, accepted: bool) -> Path:
     value = "true" if accepted else "false"
     path.write_text(
         "#By changing the setting below to TRUE you are indicating your agreement "
-        "to our EULA (https://aka.ms/MinecraftEULA).\n"
+        f"to our EULA ({EULA_URL}).\n"
         f"eula={value}\n",
         encoding="utf-8",
     )

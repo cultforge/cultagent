@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 from cultagent.config import render_server_properties
-from cultagent.servers.eula import write_eula
+from cultagent.servers.eula import eula_path, write_eula
 from cultagent.servers.java import (
     detect_java,
     java_requirement_message,
@@ -72,7 +72,7 @@ def default_server_properties(*, port: int = 25565, motd: str = "CultForge Serve
     }
 
 
-def bootstrap_server_dir(record: ServerRecord, *, accept_eula: bool = False) -> None:
+def bootstrap_server_dir(record: ServerRecord) -> None:
     root = Path(record.path)
     root.mkdir(parents=True, exist_ok=True)
     loader = (record.loader or "vanilla").lower()
@@ -84,7 +84,8 @@ def bootstrap_server_dir(record: ServerRecord, *, accept_eula: bool = False) -> 
     if not props_path.is_file():
         props = default_server_properties(port=record.port, motd=record.name)
         props_path.write_text(render_server_properties(props), encoding="utf-8")
-    write_eula(root, accepted=accept_eula)
+    if not eula_path(root).is_file():  # never overwrite an accepted EULA
+        write_eula(root, accepted=False)
     (root / "logs").mkdir(exist_ok=True)
 
 

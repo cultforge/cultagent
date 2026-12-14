@@ -754,7 +754,7 @@ def print_login_waiting(info: dict[str, Any]) -> None:
     else:
         rows.add_row("auth", Text(str(info.get("auth_base") or ""), style="cyan"))
         rows.add_row("provider", str(info.get("oauth_provider") or "google"))
-        rows.add_row("next", "Sign in in the browser, then return here")
+        rows.add_row("next", "Sign in in the browser, or approve this code in the CultForge launcher (Nodes, then Approve a login)")
     rows.add_row("device code", Text(str(info.get("user_code") or ""), style="bold green"))
     console.print(
         Panel(rows, title="[bold]CultForge Agent Login[/bold]", border_style="green", padding=(1, 2))

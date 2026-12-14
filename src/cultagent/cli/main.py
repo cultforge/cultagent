@@ -12,7 +12,7 @@ import typer
 from rich import print as rprint
 from typer.core import TyperGroup
 
-from cultagent import __product__, __version__
+from cultagent import __cli_name__, __product__, __version__
 from cultagent.app import create_app
 from cultagent.cli.display import (
     console,
@@ -186,8 +186,14 @@ def main_callback(
         help="Path to config.yaml (optional).",
         show_default=False,
     ),
+    show_version: bool = typer.Option(
+        False, "--version", "-V", help="Show version and exit.", is_eager=True
+    ),
 ) -> None:
     """CultForge Agent CLI."""
+    if show_version:
+        print(f"{__cli_name__} {__version__}")
+        raise typer.Exit(code=0)
     from cultagent.cli.context import (
         print_mode_help,
         validated_config_path,

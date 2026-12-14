@@ -330,6 +330,9 @@ class BuildsOrchestrator:
         )
         if manifest.get("name"):
             meta["build_name"] = manifest.get("name")
+        for key in ("manifest_sha256", "shared_sha256"):
+            if manifest.get(key):
+                meta[key] = str(manifest[key])[:64]
         record.metadata = meta
         await self.app.servers.update_record(record)
         await self.app.audit.record(

@@ -12,6 +12,7 @@ from cultagent.content.install import (
     datapack_dir,
     migrate_root_datapacks,
     resolve_entry_path,
+    server_skip_reason,
 )
 from cultagent.content.modrinth import dedupe_mods_by_project
 
@@ -46,10 +47,7 @@ def expected_content_paths(
     for entry in manifest.get("files") or []:
         if not isinstance(entry, dict):
             continue
-        if not include_optional and entry.get("optional"):
-            continue
-        env = str(entry.get("env") or "both").lower()
-        if env == "client":
+        if server_skip_reason(entry, include_optional=include_optional):
             continue
         rel = resolve_entry_path(entry, root)
         if rel:

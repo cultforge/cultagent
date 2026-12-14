@@ -6,6 +6,7 @@
 
 - Automation: the cultbridge Forge 1.20.1 server mod is bundled, and the agent can run rules, missions and the Mission Planner against it. See `docs/automation/`.
 - Guild builds: each file is marked client, server or both; the agent installs only server and shared files, and checks every download against its strongest hash (sha512 or sha256).
+- Guild builds: a build can set each file to required, optional or unsupported separately for client and server (the publisher's override, else Modrinth). The server installs what is required or optional on the server and skips what is unsupported; older manifests keep the old rules.
 - Guild members can start their guild's server from the launcher when the guild allows it (on by default). An unaccepted EULA still needs an owner.
 - Player stats (playtime, blocks, crafting, kills, deaths, distance) and advancements from guild servers are sent to CultForge in batches, kept through outages and never counted twice.
 - Remote panel: the local panel can be used from CultForge through api.cultforge.com. Each remote level (viewer, operator, owner) only gets the routes and commands it is allowed; agent settings, tokens and playit secrets stay local only.

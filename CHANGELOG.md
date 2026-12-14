@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- `cf-agent -c config.yaml run` (and every other command) now uses the given config. Before, `-c` placed before the command was ignored and the agent fell back to the default config and data folder.
 - playit claim now finishes from the panel. The agent claims through playit's API, shows the code, link and countdown, and reports rejected, expired or already used codes.
 - Backups of a running server no longer fail with "Permission denied". The agent pauses world saving, flushes, zips, then resumes; an unfinished backup never looks valid.
 - Login approved from the launcher (or the web page) now completes.

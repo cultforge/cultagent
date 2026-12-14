@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import json
 import sys
 from pathlib import Path
@@ -202,6 +203,9 @@ def main_callback(
     config = validated_config_path(config)
     ctx.ensure_object(dict)
     ctx.obj["config"] = config
+    if config is not None:
+        # Subcommands only read their own -c; the env var makes `cf-agent -c x run` use x too.
+        os.environ["CULTAGENT_CONFIG"] = str(Path(config).resolve())
     set_capture_json(capture_json)
     if clear_cache:
         agent = create_app(str(config) if config else None)

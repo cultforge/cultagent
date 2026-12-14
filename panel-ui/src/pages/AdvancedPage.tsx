@@ -71,6 +71,7 @@ export function AdvancedPage() {
           </div>
         ) : (
           <SettingsForm
+            gate="PUT /v1/agent/settings"
             specs={data.specs}
             values={data.values}
             onSave={save}

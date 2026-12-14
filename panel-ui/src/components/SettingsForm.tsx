@@ -7,7 +7,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import type { SettingSpec, SettingValues } from "../lib/api";
 import { cn } from "../lib/cn";
-import { SaveBar, Select, SettingsSection, Switch, TextInput } from "./kit";
+import { useBlock } from "../lib/remote";
+import { Callout, SaveBar, Select, SettingsSection, Switch, TextInput } from "./kit";
 
 type Draft = Record<string, unknown>;
 
@@ -72,7 +73,8 @@ function SettingRow({ spec, children, error, canReset, onReset, changed }: { spe
   );
 }
 
-export function SettingsForm({ specs, values, onSave, intro }: { specs: SettingSpec[]; values: SettingValues; onSave: (changes: SettingValues) => Promise<void>; intro?: Record<string, ReactNode> }) {
+export function SettingsForm({ specs, values, onSave, intro, gate }: { specs: SettingSpec[]; values: SettingValues; onSave: (changes: SettingValues) => Promise<void>; intro?: Record<string, ReactNode>; gate?: string }) {
+  const readOnly = useBlock(gate);
   const [draft, setDraft] = useState<Draft>(values);
   const [saving, setSaving] = useState(false);
   useEffect(() => setDraft(values), [values]);
@@ -99,6 +101,7 @@ export function SettingsForm({ specs, values, onSave, intro }: { specs: SettingS
 
   return (
     <>
+      {readOnly && <Callout tone="info" title="Read-only here" className="mb-4">{readOnly}</Callout>}
       {groups.map((g) => (
         <SettingsSection key={g} title={g} desc={intro?.[g]}>
           {specs
@@ -157,6 +160,7 @@ export function SettingsForm({ specs, values, onSave, intro }: { specs: SettingS
         saving={saving}
         onDiscard={() => setDraft(values)}
         onSave={save}
+        gate={gate}
         blocked={errors.length ? `Fix ${errors.length} field${errors.length === 1 ? "" : "s"} first` : null}
         label={`${changedKeys.length} unsaved change${changedKeys.length === 1 ? "" : "s"}`}
       />

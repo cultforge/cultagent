@@ -207,7 +207,7 @@ export function FilesPage() {
           )}
         </Panel>
       </div>
-      <SaveBar dirty={dirty} saving={saving} onDiscard={() => preview && setPreview({ ...preview, content: preview.saved })} onSave={savePreview} label={preview ? `Unsaved changes in ${preview.path}` : undefined} />
+      <SaveBar gate="PUT /v1/servers/{id}/files/content" dirty={dirty} saving={saving} onDiscard={() => preview && setPreview({ ...preview, content: preview.saved })} onSave={savePreview} label={preview ? `Unsaved changes in ${preview.path}` : undefined} />
     </>
   );
 }

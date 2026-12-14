@@ -434,7 +434,7 @@ export function TunerPage() {
                 Escape hatch for flags the GUI does not map yet.
               </p>
             </div>
-            <Button variant="primary" disabled={saving} onClick={saveRaw}>
+            <Button gate="PUT /v1/servers/{id}/jvm" variant="primary" disabled={saving} onClick={saveRaw}>
               Save raw
             </Button>
           </div>
@@ -446,7 +446,7 @@ export function TunerPage() {
           />
         </section>
       )}
-      <SaveBar dirty={dirty} saving={saving} onDiscard={() => setDraft({ ...saved })} onSave={() => saveValues(draft)} label="Unsaved JVM flags" />
+      <SaveBar gate="PUT /v1/servers/{id}/jvm" dirty={dirty} saving={saving} onDiscard={() => setDraft({ ...saved })} onSave={() => saveValues(draft)} label="Unsaved JVM flags" />
     </div>
   );
 }

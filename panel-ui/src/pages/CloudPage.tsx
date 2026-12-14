@@ -193,7 +193,7 @@ export function CloudPage() {
           title="Agent updates"
           meta="reads the cloud version feed; installs nothing"
           actions={
-            <Button size="sm" loading={busy} onClick={runUpdateCheck}>
+            <Button gate="node.update.check" size="sm" loading={busy} onClick={runUpdateCheck}>
               Check for updates
             </Button>
           }

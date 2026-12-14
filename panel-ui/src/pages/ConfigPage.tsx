@@ -583,7 +583,7 @@ export function ConfigPage() {
               placeholder="new-world-name"
               className="min-w-[180px] flex-1 rounded-md border border-border bg-oled-elev px-3 py-2 font-mono text-[13px] text-text outline-none focus:border-neon/40"
             />
-            <Button variant="ghost" disabled={saving || !newWorldName.trim()} onClick={createAndSelectWorld}>
+            <Button gate="PUT /v1/servers/{id}/worlds" variant="ghost" disabled={saving || !newWorldName.trim()} onClick={createAndSelectWorld}>
               Create & select
             </Button>
           </div>
@@ -647,7 +647,7 @@ export function ConfigPage() {
                 Direct file edit — use when you need keys not shown above.
               </p>
             </div>
-            <Button variant="primary" disabled={saving} onClick={saveRaw}>
+            <Button gate="PUT /v1/servers/{id}/config" variant="primary" disabled={saving} onClick={saveRaw}>
               Save raw
             </Button>
           </div>
@@ -659,7 +659,7 @@ export function ConfigPage() {
           />
         </section>
       )}
-      <SaveBar dirty={dirtyKeys.length > 0} saving={saving} onDiscard={resetDraft} onSave={saveGui} label={`${dirtyKeys.length} unsaved setting${dirtyKeys.length === 1 ? "" : "s"}`} />
+      <SaveBar gate="PUT /v1/servers/{id}/config" dirty={dirtyKeys.length > 0} saving={saving} onDiscard={resetDraft} onSave={saveGui} label={`${dirtyKeys.length} unsaved setting${dirtyKeys.length === 1 ? "" : "s"}`} />
     </div>
   );
 }

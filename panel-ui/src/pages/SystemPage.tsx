@@ -76,7 +76,7 @@ export function SystemPage() {
             meta={doctor ? (failedRequired ? `${failedRequired} required check${failedRequired === 1 ? "" : "s"} failing` : "required checks pass") : "loopback bind, Java, identity, data folders, playit"}
             flush
             actions={
-              <Button size="sm" icon={<Stethoscope />} loading={busy} onClick={runDoctor}>
+              <Button gate="node.doctor" size="sm" icon={<Stethoscope />} loading={busy} onClick={runDoctor}>
                 {doctor ? "Run again" : "Run checks"}
               </Button>
             }

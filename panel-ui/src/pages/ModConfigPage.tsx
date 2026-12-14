@@ -156,7 +156,7 @@ export function ModConfigPage() {
                     f.type === "bool" ? (
                       <div key={f.key} className="flex items-center justify-between gap-4 rounded-md border border-line bg-ink-1 px-3 py-2">
                         <Mono className="truncate">{f.key}</Mono>
-                        <Switch label={f.key} checked={Boolean(f.value)} onChange={(v) => setValue(f.key, v)} />
+                        <Switch gate="PUT /v1/servers/{id}/mod-configs" label={f.key} checked={Boolean(f.value)} onChange={(v) => setValue(f.key, v)} />
                       </div>
                     ) : (
                       <Field key={f.key} label={<Mono>{f.key}</Mono>}>
@@ -181,6 +181,7 @@ export function ModConfigPage() {
         </Panel>
       </div>
       <SaveBar
+        gate="PUT /v1/servers/{id}/mod-configs"
         dirty={dirty}
         saving={busy}
         label={`Unsaved ${mode === "raw" ? "raw" : "form"} changes in ${selected}`}

@@ -174,7 +174,7 @@ export function BuildsPage() {
                   ]}
                 />
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="primary" icon={<Download />} disabled={!selId || busyId === selId} loading={busyId === selId} onClick={() => install(selected)}>
+                  <Button gate="builds.install" variant="primary" icon={<Download />} disabled={!selId || busyId === selId} loading={busyId === selId} onClick={() => install(selected)}>
                     Install content
                   </Button>
                   <Button icon={<Copy />} disabled={!selId} onClick={() => copyId(selId)}>

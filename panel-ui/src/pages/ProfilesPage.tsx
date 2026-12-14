@@ -174,7 +174,7 @@ export function ProfilesPage() {
                   ))}
                 </Select>
               </Field>
-              <Button variant="primary" type="submit" disabled={busy || !servers.length || !captureName.trim()}>
+              <Button gate="config.profile.capture" variant="primary" type="submit" disabled={busy || !servers.length || !captureName.trim()}>
                 Capture properties
               </Button>
             </form>
@@ -210,6 +210,7 @@ export function ProfilesPage() {
               </Field>
               <div className="flex flex-wrap gap-2">
                 <Button
+                  gate="config.profile.apply"
                   type="button"
                   disabled={busy || !profiles.length}
                   onClick={async () => {
@@ -222,7 +223,7 @@ export function ProfilesPage() {
                 >
                   Preview diff
                 </Button>
-                <Button variant="primary" type="submit" disabled={busy || !profiles.length}>
+                <Button gate="config.profile.apply" variant="primary" type="submit" disabled={busy || !profiles.length}>
                   Apply
                 </Button>
               </div>

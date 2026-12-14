@@ -8,7 +8,8 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { Boxes, Cloud, Cpu, FileStack, LayoutDashboard, MemoryStick, Network, Plus, Server, Settings2, SlidersHorizontal, X } from "lucide-react";
 import { cultApi, flatMetrics, normalizeState } from "../lib/api";
 import { cn } from "../lib/cn";
-import { EMBED } from "../lib/embed";
+import { EMBED, REMOTE } from "../lib/embed";
+import { useRemotePolicy } from "../lib/remote";
 import { useFleet } from "../hooks/useFleet";
 import { isCrashed, isRunning, SERVER_TABS } from "../lib/servers";
 import { DOT, type KitTone } from "./kit";
@@ -97,6 +98,7 @@ export function Shell() {
   const crashed = rows.filter((r) => isCrashed(r.status.state)).length;
   const registered = ["online", "registered", "active"].includes(host.status);
   const nodeTone: KitTone = !host.reachable ? "bad" : registered ? "ok" : "warn";
+  const policy = useRemotePolicy();
   const nodeLabel = !host.reachable ? "Agent unreachable" : registered ? "Linked to CultForge" : host.status === "unknown" ? "Checking…" : "Local only";
 
   // Breadcrumbs from the route: section, then server name and tab.
@@ -217,7 +219,7 @@ export function Shell() {
             )}
             <span className="inline-flex h-7 items-center gap-2 rounded-md border border-line px-2.5">
               <span className={cn("size-1.5 rounded-full", host.reachable ? "bg-ok" : "bg-bad")} />
-              <span className="font-medium text-fg-2">{host.reachable ? "Local" : "Offline"}</span>
+              <span className="font-medium text-fg-2">{!host.reachable ? "Offline" : REMOTE ? (policy?.level ? `Remote · ${policy.level}` : "Remote") : "Local"}</span>
             </span>
           </div>
         </header>

@@ -1,3 +1,5 @@
+import { REMOTE } from "./embed";
+
 export type ServerRecord = {
   server_id: string;
   name: string;
@@ -168,6 +170,7 @@ async function api<T = unknown>(path: string, opts: RequestInit = {}): Promise<T
   }
   if (!res.ok) {
     const msg =
+      (REMOTE && data.reason) ||
       data.error ||
       data.detail ||
       (data.data && typeof data.data === "object" && (data.data as { error?: string }).error) ||

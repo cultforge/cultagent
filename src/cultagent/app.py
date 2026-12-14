@@ -155,6 +155,10 @@ class CultAgentApp:
 
         command = normalize_action(command)
         params = dict(params or {})
+        if actor_id is None or actor_id == "local:panel":
+            from cultagent.web.remote import remote_actor
+
+            actor_id = remote_actor() or actor_id
         # Local authorizer is defense-in-depth for authorized sidecars only.
         # Cloud remains authoritative for control-plane commands.
         if enforce_local:

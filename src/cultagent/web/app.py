@@ -711,6 +711,15 @@ def create_web_app(agent: CultAgentApp):
     async def api_metrics(_: Request) -> JSONResponse:
         return _json(await agent.metrics.collect())
 
+    async def api_remote_policy(request: Request) -> JSONResponse:
+        """What the remote actor may do here (the remote panel greys out the rest)."""
+        from cultagent.web.remote import policy_payload, remote_call, remote_enabled
+
+        call = remote_call()
+        payload = policy_payload(request.app, call["level"] if call else None)
+        payload["enabled"] = remote_enabled(agent)
+        return JSONResponse(payload)
+
     async def api_commands(_: Request) -> JSONResponse:
         return _json({"commands": agent.commands.list_commands()})
 
@@ -1353,6 +1362,7 @@ def create_web_app(agent: CultAgentApp):
         Route("/v1/cloud/health", api_cloud_health),
         Route("/v1/cloud/manifest", api_cloud_manifest),
         Route("/v1/commands", api_commands),
+        Route("/v1/remote/policy", api_remote_policy, methods=["GET"]),
         Route("/v1/command", api_command, methods=["POST"]),
         Route("/v1/sidecar/command", api_sidecar_command, methods=["POST"]),
         Route("/v1/servers", api_servers_list, methods=["GET"]),

@@ -27,6 +27,11 @@ class AuditLog:
         failure_reason: str | None = None,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if actor_id is None or actor_id == "local:panel":
+            from cultagent.web.remote import remote_actor
+
+            # A relayed panel call is recorded as remote:<user_id>, not local:panel.
+            actor_id = remote_actor() or actor_id
         entry = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "actor_id": actor_id,

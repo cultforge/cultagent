@@ -53,7 +53,7 @@ the API advertises it.
 ## Quick start
 
 ```powershell
-cd g:\CultForge\library\pYThON\cultserve\0.1
+cd cultagent   # your clone of this repo
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
@@ -168,13 +168,13 @@ agent routes with `cf-agent cloud-manifest` (`GET api…/manifest.json`).
 
 ## Release binaries (Windows / macOS / Linux)
 
-Version **0.2.1**. Ship a onefile CLI via **Nuitka**; artifacts land on **GitHub Releases**. `latest.json` carries `version` / `hash` / `filelink` per platform:
+Version **0.2.4**. Ship a onefile CLI via **Nuitka**; artifacts land on **GitHub Releases**. `latest.json` carries `version` / `hash` / `filelink` per platform:
 
 ```json
 {
-  "version": "0.2.1",
+  "version": "0.2.4",
   "hash": "sha256:…",
-  "filelink": "https://github.com/cultforge/cultagent/releases/download/v0.2.1/cf-agent-0.2.1-windows-amd64.exe",
+  "filelink": "https://github.com/cultforge/cultagent/releases/download/v0.2.4/cf-agent-0.2.4-windows-amd64.exe",
   "platforms": { "windows-amd64": { "version": "…", "hash": "…", "filelink": "…" } }
 }
 ```
@@ -184,14 +184,14 @@ Version **0.2.1**. Ship a onefile CLI via **Nuitka**; artifacts land on **GitHub
 ```powershell
 pip install -e ".[release]"
 python scripts/build_release.py
-# → dist/cf-agent-0.2.1-<platform>.*
+# → dist/cf-agent-0.2.4-<platform>.*
 # → dist/latest.json
 ```
 
 Point `filelink` at a GitHub Release tag:
 
 ```powershell
-$env:CULTAGENT_RELEASE_BASE_URL = "https://github.com/cultforge/cultagent/releases/download/v0.2.1"
+$env:CULTAGENT_RELEASE_BASE_URL = "https://github.com/cultforge/cultagent/releases/download/v0.2.4"
 python scripts/build_release.py
 ```
 

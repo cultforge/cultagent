@@ -112,7 +112,7 @@ POST /v1/servers/{local_id}/stop     body {}
 POST /v1/servers/{local_id}/restart  body {}
 ```
 
-These dispatch agent commands `server.start`, `server.stop`, `server.restart` on the **local server id** (e.g. `srv_e5107f0f5a9d`).
+These dispatch agent commands `server.start`, `server.stop`, `server.restart` on the **local server id** (e.g. `srv_0a1b2c3d4e5f`).
 
 Button rules (`ServerActions.tsx`):
 
@@ -192,7 +192,7 @@ Poll command shape (agent expects):
   "id": "cmd_…",
   "action": "server.console.execute",
   "payload": {
-    "local_server_id": "srv_e5107f0f5a9d",
+    "local_server_id": "srv_0a1b2c3d4e5f",
     "command": "list"
   },
   "actor_user_id": "usr_…"

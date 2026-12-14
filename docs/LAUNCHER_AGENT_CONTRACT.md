@@ -102,8 +102,8 @@ High-risk actions may come back `needs_confirm`. Then `POST …/commands/{id}/co
 Every `server.*` command **must** put the local id in the payload as **both**:
 
 ```json
-"server_id": "srv_e5107f0f5a9d",
-"local_server_id": "srv_e5107f0f5a9d"
+"server_id": "srv_0a1b2c3d4e5f",
+"local_server_id": "srv_0a1b2c3d4e5f"
 ```
 
 cf-agent looks for `server_id` **or** `resource_id` **or** `local_server_id`. If all missing, start/stop/console **fail**.

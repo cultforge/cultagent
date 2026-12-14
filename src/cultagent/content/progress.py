@@ -14,6 +14,10 @@ _progress_cb: ContextVar[ProgressCallback | None] = ContextVar(
 )
 
 
+def current_progress() -> ProgressCallback | None:
+    return _progress_cb.get()
+
+
 def report_progress(event: ProgressEvent) -> None:
     cb = _progress_cb.get()
     if cb is not None:

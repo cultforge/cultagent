@@ -90,6 +90,8 @@ async def server_status(ctx: CommandContext) -> dict[str, Any]:
 async def server_start(ctx: CommandContext) -> dict[str, Any]:
     assert ctx.app is not None
     server_id = _server_id(ctx)
+    # Never begin a second install (or a JVM) while the first one is still writing files.
+    ctx.app.servers.ensure_not_setting_up(server_id)
     record = await ctx.app.servers.get(server_id)
     if record is not None and not jar_present(record):
         bid = _chambered_build_id(ctx, record)

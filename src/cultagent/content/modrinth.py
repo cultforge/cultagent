@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -36,6 +37,29 @@ class ModrinthClient:
             "Accept": "application/json",
         }
 
+    async def _call(self, method: str, path: str, *, timeout: float = 30.0, **kwargs: Any) -> Any:
+        """One API call, retried on 429 (Modrinth's 300/min limit) and 5xx / network errors."""
+        from cultagent.content.install import retry_delay
+
+        async with httpx.AsyncClient(
+            base_url=self.section.api_base.rstrip("/"),
+            headers=self._headers(),
+            timeout=timeout,
+        ) as client:
+            attempt = 0
+            while True:
+                try:
+                    response = await client.request(method, path, **kwargs)
+                    response.raise_for_status()
+                    return response.json()
+                except Exception as exc:
+                    delay = retry_delay(exc, attempt)
+                    if delay is None:
+                        raise
+                    attempt += 1
+                    logger.info("Modrinth %s %s failed (%s), retry in %.0fs", method, path, exc, delay)
+                    await asyncio.sleep(delay)
+
     async def search(
         self,
         query: str,
@@ -60,34 +84,13 @@ class ModrinthClient:
         }
         if facets:
             params["facets"] = json.dumps(facets)
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=30.0,
-        ) as client:
-            response = await client.get("/search", params=params)
-            response.raise_for_status()
-            return response.json()
+        return await self._call("GET", "/search", params=params)
 
     async def project(self, project_id: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=30.0,
-        ) as client:
-            response = await client.get(f"/project/{project_id}")
-            response.raise_for_status()
-            return response.json()
+        return await self._call("GET", f"/project/{project_id}")
 
     async def version(self, version_id: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=30.0,
-        ) as client:
-            response = await client.get(f"/version/{version_id}")
-            response.raise_for_status()
-            return response.json()
+        return await self._call("GET", f"/version/{version_id}")
 
     async def version_files(
         self,
@@ -100,24 +103,10 @@ class ModrinthClient:
             "loaders": json.dumps([loader]),
             "game_versions": json.dumps([game_version]),
         }
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=30.0,
-        ) as client:
-            response = await client.get(f"/project/{project_id}/version", params=params)
-            response.raise_for_status()
-            return list(response.json() or [])
+        return list(await self._call("GET", f"/project/{project_id}/version", params=params) or [])
 
     async def dependencies(self, project_id: str) -> dict[str, Any]:
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=30.0,
-        ) as client:
-            response = await client.get(f"/project/{project_id}/dependencies")
-            response.raise_for_status()
-            return response.json()
+        return await self._call("GET", f"/project/{project_id}/dependencies")
 
     async def versions_by_hashes(
         self,
@@ -130,23 +119,18 @@ class ModrinthClient:
         if not cleaned:
             return {}
         out: dict[str, dict[str, Any]] = {}
-        async with httpx.AsyncClient(
-            base_url=self.section.api_base.rstrip("/"),
-            headers=self._headers(),
-            timeout=60.0,
-        ) as client:
-            for i in range(0, len(cleaned), 64):
-                chunk = cleaned[i : i + 64]
-                response = await client.post(
-                    "/version_files",
-                    json={"hashes": chunk, "algorithm": algorithm},
-                )
-                response.raise_for_status()
-                payload = response.json()
-                if isinstance(payload, dict):
-                    for key, value in payload.items():
-                        if isinstance(value, dict):
-                            out[str(key)] = value
+        for i in range(0, len(cleaned), 64):
+            chunk = cleaned[i : i + 64]
+            payload = await self._call(
+                "POST",
+                "/version_files",
+                json={"hashes": chunk, "algorithm": algorithm},
+                timeout=60.0,
+            )
+            if isinstance(payload, dict):
+                for key, value in payload.items():
+                    if isinstance(value, dict):
+                        out[str(key)] = value
         return out
 
 
@@ -188,6 +172,8 @@ def _dest_dir(server_root: Path, project_type: str) -> Path:
     return dest
 
 
+# The game and the loaders themselves: never a jar in mods/. Library mods such as Fabric API,
+# QFAPI/QSL or Cardinal Components are ordinary mods the server must have, so they are not here.
 _PLATFORM_PROJECTS = {
     "minecraft",
     "java",
@@ -195,14 +181,9 @@ _PLATFORM_PROJECTS = {
     "neoforge",
     "fabric-loader",
     "fabricloader",
-    "fabric-api",
     "fabric-api-base",
     "quilt-loader",
     "quilt_loader",
-    "quilted-fabric-api",
-    "qsl",
-    "quilt-standard-libraries",
-    "cardinal-components-api",
     "cardinal-components-base",
 }
 
@@ -232,6 +213,10 @@ def loader_candidates(loader: str) -> list[str]:
         return ["neoforge", "forge"]
     if raw == "quilt":
         return ["quilt", "fabric"]
+    if raw == "purpur":
+        return ["purpur", "paper", "spigot", "bukkit"]
+    if raw == "paper":
+        return ["paper", "spigot", "bukkit"]
     return [raw]
 
 
@@ -568,16 +553,21 @@ async def download_and_install(
     filename = str(primary.get("filename") or f"{slug}.jar")
     dest = dest_dir / Path(filename).name
 
+    from cultagent.content.install import DOWNLOAD_TIMEOUT, _download
+
+    hashes = primary.get("hashes") if isinstance(primary.get("hashes"), dict) else {}
     async with httpx.AsyncClient(
-        timeout=None,
+        timeout=DOWNLOAD_TIMEOUT,
         follow_redirects=True,
         headers={"User-Agent": client.section.user_agent},
     ) as http:
-        async with http.stream("GET", primary["url"]) as response:
-            response.raise_for_status()
-            with dest.open("wb") as fh:
-                async for chunk in response.aiter_bytes():
-                    fh.write(chunk)
+        await _download(
+            http,
+            [str(primary["url"])],
+            dest,
+            expected_sha512=hashes.get("sha512"),
+            label=dest.relative_to(root).as_posix(),
+        )
 
     hash_info = _verify_hashes(dest, primary.get("hashes") if isinstance(primary.get("hashes"), dict) else None)
 
@@ -694,6 +684,73 @@ async def _install_required_deps(
     return results
 
 
+def dependency_failures(results: list[dict[str, Any]], needed_by: str) -> list[str]:
+    """"<mod> needs <dependency>: <why>" for every failed install in a dependency tree."""
+    out: list[str] = []
+    for r in results:
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("slug") or r.get("project_id") or "a dependency")
+        if r.get("ok") is False:
+            out.append(f"{needed_by} needs {name}: {r.get('error') or 'install failed'}")
+        out.extend(dependency_failures(r.get("dependencies_installed") or [], name))
+    return out
+
+
+async def install_missing_dependencies(
+    client: ModrinthClient,
+    server_dir: str | Path,
+    deps: list[dict[str, Any]],
+    *,
+    loader: str,
+    game_version: str,
+) -> dict[str, Any]:
+    """Install a build's ``missing_dependencies`` rows (and their own deps) from Modrinth.
+
+    Each failure names the mod that needs it, the dependency and the reason. One failure
+    never stops the others.
+    """
+    root = Path(server_dir).resolve()
+    visited: set[str] = set()
+    installed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    errors: list[str] = []
+    warnings: list[str] = []
+    for dep in deps:
+        pid = str(dep.get("project_id") or "")
+        by = str(dep.get("required_by") or "a mod")
+        try:
+            res = await download_and_install(
+                client,
+                root,
+                project_id=pid,
+                loader=loader,
+                game_version=game_version,
+                install_deps=True,
+                _visited=visited,
+            )
+        except Exception as exc:  # noqa: BLE001 — reported per dependency
+            logger.warning("dependency %s of %s failed: %s", pid, by, exc)
+            errors.append(f"{by} needs {pid}: {exc}")
+            continue
+        name = str(res.get("slug") or pid)
+        row = {"project_id": pid, "slug": res.get("slug"), "required_by": by}
+        if res.get("ok") is False:
+            errors.append(f"{by} needs {name}: {res.get('error') or 'not installable'}")
+        elif res.get("skipped"):
+            skipped.append({**row, "reason": res.get("reason")})
+            if res.get("reason") == "client_only":
+                warnings.append(
+                    f"{by} needs {name}, which Modrinth marks client-only: "
+                    "not installed on the server"
+                )
+        else:
+            installed.append({**row, "filename": res.get("filename"),
+                              "version_number": res.get("version_number")})
+        errors.extend(dependency_failures(res.get("dependencies_installed") or [], name))
+    return {"installed": installed, "skipped": skipped, "errors": errors, "warnings": warnings}
+
+
 def _disable_client_jar(root: Path, filename: str) -> str | None:
     name = Path(filename).name
     src = root / "mods" / name
@@ -743,6 +800,24 @@ async def resolve_installed_mod_dependencies(
     versions = await client.versions_by_hashes(list(hash_to_name)) if hash_to_name else {}
     visited: set[str] = set()
 
+    # Index every identified jar first: resolving A's deps must see B already on disk
+    # (any file name), or it downloads a second copy of B.
+    idx = load_index(root)
+    entries = idx.setdefault("entries", {})
+    for sha, filename in hash_to_name.items():
+        version = versions.get(sha)
+        if isinstance(version, dict) and isinstance(entries, dict) and filename not in entries:
+            entries[filename] = {
+                "source": "modrinth-hash",
+                "project_id": str(version.get("project_id") or ""),
+                "version_id": version.get("id"),
+                "version_number": version.get("version_number"),
+                "filename": filename,
+                "path": f"mods/{filename}",
+                "dependencies": version.get("dependencies") or [],
+            }
+    save_index(root, idx)
+
     for index, (sha, filename) in enumerate(hash_to_name.items()):
         report_progress(
             {
@@ -765,19 +840,6 @@ async def resolve_installed_mod_dependencies(
                 "version_number": version.get("version_number"),
             }
         )
-        index = load_index(root)
-        entries = index.setdefault("entries", {})
-        if isinstance(entries, dict) and filename not in entries:
-            entries[filename] = {
-                "source": "modrinth-hash",
-                "project_id": pid,
-                "version_id": version.get("id"),
-                "version_number": version.get("version_number"),
-                "filename": filename,
-                "path": f"mods/{filename}",
-                "dependencies": version.get("dependencies") or [],
-            }
-            save_index(root, index)
 
         if not _version_matches_loader(version, loader):
             continue
@@ -803,6 +865,7 @@ async def resolve_installed_mod_dependencies(
                 visited=visited,
             )
             installed.extend(dep_results)
+            errors.extend(dependency_failures(dep_results, filename))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{filename}: {exc}")
 

@@ -50,3 +50,5 @@ class ServerStatus(BaseModel):
     pid: int | None = None
     exit_code: int | None = None
     uptime_seconds: float | None = None
+    # {stage, percent, started_at} while CultAgent is installing the server; starts wait.
+    setup: dict[str, Any] | None = None

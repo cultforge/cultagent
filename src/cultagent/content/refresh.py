@@ -12,6 +12,7 @@ from cultagent.content.install import (
     datapack_dir,
     migrate_root_datapacks,
     resolve_entry_path,
+    server_dependency_ids,
     server_skip_reason,
 )
 from cultagent.content.modrinth import dedupe_mods_by_project
@@ -44,10 +45,11 @@ def expected_content_paths(
     """Relative paths the manifest wants on disk (server-side only)."""
     root = Path(server_root).resolve()
     out: set[str] = set()
+    deps = server_dependency_ids(manifest)
     for entry in manifest.get("files") or []:
         if not isinstance(entry, dict):
             continue
-        if server_skip_reason(entry, include_optional=include_optional):
+        if server_skip_reason(entry, include_optional=include_optional, server_deps=deps):
             continue
         rel = resolve_entry_path(entry, root)
         if rel:
@@ -109,6 +111,14 @@ def prune_unmanaged_content(
 
 
 async def refresh_server_from_manifest(
+    *, app: Any, server_id: str, **kwargs: Any
+) -> dict[str, Any]:
+    """:func:`_refresh_server` under the server's setup lock (prune included)."""
+    async with app.servers.provisioning(server_id, "refreshing the build"):
+        return await _refresh_server(app=app, server_id=server_id, **kwargs)
+
+
+async def _refresh_server(
     *,
     app: Any,
     server_id: str,

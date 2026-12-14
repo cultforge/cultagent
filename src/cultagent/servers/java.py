@@ -44,9 +44,16 @@ def required_java_major(minecraft_version: str | None) -> int:
         return 17
     parts = str(minecraft_version).strip().split(".")
     try:
+        major = int(parts[0])
         minor = int(parts[1]) if len(parts) > 1 else 0
+        patch = int(parts[2]) if len(parts) > 2 else 0
     except ValueError:
         return 17
+    if major >= 26:  # year-numbered releases (26.1+) need Java 25
+        return 25
+    # 1.20.5+ is compiled for Java 21: Java 17 fails in the bundler (UnsupportedClassVersionError).
+    if minor > 20 or (minor == 20 and patch >= 5):
+        return 21
     if minor >= 18:
         return 17
     if minor == 17:

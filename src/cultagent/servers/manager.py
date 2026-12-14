@@ -7,13 +7,21 @@ import inspect
 import json
 import logging
 import shutil
+import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cultagent.content.progress import (
+    ProgressEvent,
+    current_progress,
+    install_progress,
+    report_progress,
+)
 from cultagent.servers.eula import EULA_URL, EulaRequired, is_eula_accepted, write_eula
 from cultagent.servers.install import (
     bootstrap_server_dir,
@@ -37,6 +45,64 @@ class LifecycleEvent:
 
 LifecycleCallback = Callable[[LifecycleEvent], Any]
 LaunchEnvProvider = Callable[[ServerRecord], Awaitable[dict[str, str] | None]]
+
+
+class SetupInProgress(RuntimeError):
+    """Start refused: the server is still being installed (jar, loader or build content)."""
+
+    def __init__(self, server_id: str, setup: dict[str, Any]) -> None:
+        self.server_id = server_id
+        self.setup = dict(setup)
+        super().__init__(
+            f"{server_id} is still setting up: {setup.get('percent', 0)}% "
+            f"({setup.get('stage') or 'installing'}). Start it again when setup finishes."
+        )
+
+
+class _SetupProgress:
+    """Turns install progress events into one percent + stage for a setting-up server."""
+
+    def __init__(self, state: dict[str, Any]) -> None:
+        self.state = state
+        self.files_total = 0
+        self.begun: set[str] = set()
+
+    def __call__(self, event: ProgressEvent) -> None:
+        kind = event.get("type")
+        if kind == "stage":
+            self.state["stage"] = str(event.get("stage") or self.state["stage"])
+        elif kind == "install_start":
+            self.state["stage"] = "installing mods"
+            self.files_total = int(event.get("total_files") or 0)
+            self.begun.clear()
+        elif kind in {"file_begin", "file_hash_start"}:
+            self.begun.add(str(event.get("path")))
+        elif kind == "deps_start":
+            self.state["stage"] = "installing dependencies"
+        elif kind == "file_progress":
+            total, done = event.get("total"), event.get("downloaded") or 0
+            frac = min(1.0, done / total) if total else 0.0
+            if self.files_total:
+                frac = (max(len(self.begun) - 1, 0) + frac) / self.files_total
+            elif str(event.get("path") or "").endswith(".jar"):
+                self.state["stage"] = f"downloading {event.get('path')}"
+            self.state["percent"] = min(99, int(frac * 100))
+
+
+async def _rmtree_when_free(path: Path) -> None:
+    """rmtree, retried while Windows still holds a file of a JVM that just exited."""
+    from cultagent.content.install import REPLACE_DELAYS, file_busy
+
+    for delay in (*REPLACE_DELAYS, None):
+        try:
+            shutil.rmtree(path)
+            return
+        except OSError as exc:
+            if not file_busy(exc):
+                raise
+            if delay is None:  # not PermissionError: the command layer would say 'forbidden'
+                raise RuntimeError(f'files in {path.name} are still in use: {exc}') from exc
+            await asyncio.sleep(delay)
 
 
 def _log_task_failure(task: asyncio.Future[Any]) -> None:
@@ -65,6 +131,10 @@ class ServerManager:
         self.catalog_path = catalog_path or (servers_dir / "catalog.json")
         self.default_java_path = default_java_path
         self._processes: dict[str, ManagedProcess] = {}
+        # One lock per server: installs and starts never overlap (a JVM starting on a jar
+        # that is still being written or replaced fails with "file in use / busy").
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._setup: dict[str, dict[str, Any]] = {}
         self._subscribers: list[LifecycleCallback] = []
         # Async callables contributing extra environment variables to a server launch
         # (plan §2.2 #1). Empty list => the child inherits the environment unchanged.
@@ -104,6 +174,56 @@ class ServerManager:
             reason="intentional" if intentional else "crash",
             exit_code=code,
         )
+
+    def _lock(self, server_id: str) -> asyncio.Lock:
+        return self._locks.setdefault(server_id, asyncio.Lock())
+
+    def setup_state(self, server_id: str) -> dict[str, Any] | None:
+        """``{stage, percent, started_at}`` while the server is being installed, else None."""
+        state = self._setup.get(server_id)
+        if state is None:
+            return None
+        return {k: v for k, v in state.items() if k != "task"}
+
+    def ensure_not_setting_up(self, server_id: str) -> None:
+        state = self.setup_state(server_id)
+        if state is not None:
+            raise SetupInProgress(server_id, state)
+
+    @asynccontextmanager
+    async def provisioning(
+        self, server_id: str, stage: str = "installing"
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Hold the server's setup lock while installing its jar, loader or content.
+
+        Starts are refused meanwhile (:class:`SetupInProgress`); a second install waits its
+        turn. Re-entrant within one task (a build install runs the platform install).
+        """
+        task = asyncio.current_task()
+        state = self._setup.get(server_id)
+        if state is not None and state.get("task") is task:
+            yield state
+            return
+        async with self._lock(server_id):
+            if self.is_process_running(server_id):
+                raise RuntimeError(
+                    f"{server_id} is running: stop it before installing (its jars are in use)"
+                )
+            state = {"task": task, "stage": stage, "percent": 0, "started_at": time.time()}
+            self._setup[server_id] = state
+            outer = current_progress()
+            tracker = _SetupProgress(state)
+
+            def _both(event: ProgressEvent) -> None:
+                tracker(event)
+                if outer is not None:
+                    outer(event)
+
+            try:
+                with install_progress(_both):
+                    yield state
+            finally:
+                self._setup.pop(server_id, None)
 
     def _new_proc(self, record: ServerRecord) -> ManagedProcess:
         return ManagedProcess(record, on_exit=self._on_process_exit)
@@ -225,9 +345,10 @@ class ServerManager:
         if download_jar:
             if not minecraft_version:
                 raise ValueError("minecraft_version required when download_jar=True")
-            await download_server_jar(
-                record, version=minecraft_version, loader=loader or "vanilla"
-            )
+            async with self.provisioning(server_id, "downloading the server jar"):
+                await download_server_jar(
+                    record, version=minecraft_version, loader=loader or "vanilla"
+                )
             # Forge/NeoForge mutate execution_command on the record.
         servers.append(record)
         self._write_catalog(servers)
@@ -282,7 +403,7 @@ class ServerManager:
                 raise RuntimeError(
                     f"refusing to delete path outside servers_dir: {path}"
                 ) from exc
-            shutil.rmtree(path, ignore_errors=False)
+            await _rmtree_when_free(path)
             files_deleted = True
 
         logger.info(
@@ -350,20 +471,23 @@ class ServerManager:
         mc_version = version or record.minecraft_version
         if not mc_version:
             raise ValueError("minecraft_version required")
-        path = await download_server_jar(
-            record,
-            version=mc_version,
-            loader=loader,
-            loader_version=loader_version,
-        )
-        record.minecraft_version = mc_version
-        record.loader = loader
-        self._upsert(record)
-        existing = self._processes.get(server_id)
-        if existing is not None:
-            existing.record = record
-        else:
-            self._processes[server_id] = self._new_proc(record)
+        async with self.provisioning(server_id, f"installing {loader} {mc_version}"):
+            report_progress({"type": "stage", "stage": f"installing {loader} {mc_version}"})
+            path = await download_server_jar(
+                record,
+                version=mc_version,
+                loader=loader,
+                loader_version=loader_version,
+            )
+            # Saved before the lock is released: a start must see the new launch command.
+            record.minecraft_version = mc_version
+            record.loader = loader
+            self._upsert(record)
+            existing = self._processes.get(server_id)
+            if existing is not None:
+                existing.record = record
+            else:
+                self._processes[server_id] = self._new_proc(record)
         self.emit("updated", server_id, loader=loader, minecraft_version=mc_version)
         return {
             "server_id": server_id,
@@ -378,9 +502,16 @@ class ServerManager:
         record = await self.get(server_id)
         if record is None:
             raise KeyError(f"unknown server: {server_id}")
-        return self._proc(record).status()
+        status = self._proc(record).status()
+        status.setup = self.setup_state(server_id)
+        return status
 
     async def start(self, server_id: str) -> dict[str, Any]:
+        self.ensure_not_setting_up(server_id)
+        async with self._lock(server_id):
+            return await self._start_locked(server_id)
+
+    async def _start_locked(self, server_id: str) -> dict[str, Any]:
         record = await self.get(server_id)
         if record is None:
             raise KeyError(f"unknown server: {server_id}")

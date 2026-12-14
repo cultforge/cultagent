@@ -20,6 +20,10 @@ def test_parse_java_major() -> None:
 
 def test_required_java_major() -> None:
     assert required_java_major("1.20.1") == 17
+    assert required_java_major("1.20.4") == 17
+    assert required_java_major("1.20.5") == 21
+    assert required_java_major("1.21.4") == 21
+    assert required_java_major("26.1") == 25
     assert required_java_major("1.17.1") == 16
     assert required_java_major("1.16.5") == 8
 

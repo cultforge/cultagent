@@ -76,6 +76,19 @@ export function ServerLayout() {
     }
   }
 
+  async function acceptEulaAndStart() {
+    setBusy(true);
+    try {
+      await cultApi.acceptEula(serverId, true);
+      setFlash({ msg: "EULA accepted. Starting…", ok: true });
+      await refresh();
+    } catch (e) {
+      setFlash({ msg: humanizeError(e), ok: false });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading && !detail) {
     return (
       <div className="-mx-6 -mt-5 border-b border-line px-6 py-5" aria-busy>
@@ -142,6 +155,20 @@ export function ServerLayout() {
             )}
           </div>
         </div>
+        {detail.eula && !detail.eula.accepted && !running && (
+          <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-[13px]">
+            <span className="text-fg-2">
+              Minecraft won't start until you accept Mojang's{" "}
+              <a href={detail.eula.url} target="_blank" rel="noreferrer" className="text-fg underline">
+                Minecraft EULA
+              </a>
+              .
+            </span>
+            <Button size="md" variant="primary" loading={busy} onClick={acceptEulaAndStart}>
+              Accept and start
+            </Button>
+          </div>
+        )}
         <RouteTabs className="mt-3" tabs={SERVER_TABS.map((t) => ({ to: t.path(serverId), label: t.label, end: t.id === "overview" }))} />
       </div>
 

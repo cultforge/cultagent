@@ -97,13 +97,13 @@ export function useConsoleWs(serverId: string) {
     async (action: "start" | "stop" | "restart") => {
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && action === "start") {
-        ws.send(JSON.stringify({ type: "control", action: "start", accept_eula: true }));
+        ws.send(JSON.stringify({ type: "control", action: "start" }));
         return;
       }
       await fetch(`/v1/servers/${encodeURIComponent(serverId)}/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: action === "start" ? JSON.stringify({ accept_eula: true }) : "{}",
+        body: "{}",
       });
     },
     [serverId],

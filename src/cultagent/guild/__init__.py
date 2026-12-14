@@ -84,7 +84,6 @@ class GuildOrchestrator:
         *,
         local_name: str | None = None,
         download: bool = True,
-        accept_eula: bool = True,
         port: int | None = None,
     ) -> dict[str, Any]:
         """Create a local server dir from a guild catalog server (load the magazine).
@@ -124,7 +123,6 @@ class GuildOrchestrator:
             minecraft_version=str(version) if version else None,
             loader=loader,
             port=local_port,
-            accept_eula=accept_eula,
             download_jar=do_download,
             server_id=str(spec["guild_server_id"]),
         )

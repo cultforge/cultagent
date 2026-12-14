@@ -307,7 +307,6 @@ async def test_build_install_ensures_platform(tmp_path: Path, monkeypatch: pytes
         "Chamber",
         minecraft_version="1.20.1",
         loader="forge",
-        accept_eula=True,
     )
 
     async def fake_manifest(*_a: Any, **_k: Any) -> dict[str, Any]:

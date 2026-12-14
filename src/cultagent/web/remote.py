@@ -100,6 +100,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", f"{_S}/backups"): OPERATOR,
     ("POST", f"{_S}/backups"): OPERATOR,
     ("GET", f"{_S}/mods"): VIEWER,
+    ("GET", f"{_S}/eula"): VIEWER,
     ("POST", f"{_S}/eula"): OWNER,
     ("GET", f"{_S}/config"): OPERATOR,
     ("PUT", f"{_S}/config"): OWNER,
@@ -185,7 +186,7 @@ COMMAND_POLICY: dict[str, str] = {
         "automation.missions.approve",
     )},
     **{c: OWNER for c in (
-        "server.config.update", "server.backup.restore", "server.mods.install",
+        "server.config.update", "server.eula.accept", "server.backup.restore", "server.mods.install",
         "server.mods.remove", "server.mods.update", "server.mods.resolve", "builds.provision",
         "server.clone", "server.remove", "network.restart", "network.use",
         "playit.claim.start", "playit.claim.status", "playit.claim.cancel", "playit.start",

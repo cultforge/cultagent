@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cultagent.constants import COMMANDS
+from cultagent.servers.eula import EULA_URL, EulaRequired
 
 logger = logging.getLogger("cultagent.commands")
 
@@ -61,6 +62,13 @@ class CommandRegistry:
         try:
             data = await handler(ctx)
             return CommandResult(ok=True, command=ctx.name, data=data)
+        except EulaRequired as exc:
+            return CommandResult(
+                ok=False,
+                command=ctx.name,
+                data={"eula_required": True, "eula_url": EULA_URL, "server_id": exc.server_id},
+                error=f"eula_required: {exc}",
+            )
         except PermissionError as exc:
             return CommandResult(ok=False, command=ctx.name, error=f"forbidden: {exc}")
         except Exception as exc:  # noqa: BLE001 — command boundary

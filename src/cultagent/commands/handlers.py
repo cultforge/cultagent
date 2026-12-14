@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from cultagent.config import parse_server_properties, render_server_properties, structured_view
 from cultagent.guild.servers_view import guild_server_build_id
+from cultagent.servers.eula import EULA_URL
 from cultagent.servers.install import jar_present
 
 logger = logging.getLogger("cultagent.commands")
@@ -87,7 +90,6 @@ async def server_status(ctx: CommandContext) -> dict[str, Any]:
 async def server_start(ctx: CommandContext) -> dict[str, Any]:
     assert ctx.app is not None
     server_id = _server_id(ctx)
-    accept_eula = bool(ctx.params.get("accept_eula", False))
     record = await ctx.app.servers.get(server_id)
     if record is not None and not jar_present(record):
         bid = _chambered_build_id(ctx, record)
@@ -97,16 +99,33 @@ async def server_start(ctx: CommandContext) -> dict[str, Any]:
                 server_id,
                 bid,
             )
-            await ctx.app.builds.install_to_server(
-                bid, server_id, accept_eula=True
-            )
-            accept_eula = True
+            await ctx.app.builds.install_to_server(bid, server_id)
     await ctx.app.audit.record(
         actor_id=ctx.actor_id,
         resource_id=server_id,
         operation="server.start",
     )
-    return await ctx.app.servers.start(server_id, accept_eula=accept_eula)
+    # An ``accept_eula`` param is ignored on purpose: only server.eula.accept accepts.
+    return await ctx.app.servers.start(server_id)
+
+
+async def server_eula_accept(ctx: CommandContext) -> dict[str, Any]:
+    """The one explicit way to accept Mojang's EULA (panel, CLI and cloud actors alike)."""
+    assert ctx.app is not None
+    server_id = _server_id(ctx)
+    if ctx.params.get("accept") is not True:
+        raise ValueError(f"pass accept=true to agree to the Minecraft EULA ({EULA_URL})")
+    via = str(ctx.params.get("via") or ("cloud" if ctx.actor_id else "local"))[:32]
+    data = await ctx.app.servers.accept_eula(server_id, actor_id=ctx.actor_id, via=via)
+    await ctx.app.audit.record(
+        actor_id=ctx.actor_id,
+        resource_id=server_id,
+        operation="server.eula.accept",
+        extra={"via": via, "url": EULA_URL},
+    )
+    if ctx.params.get("start"):
+        data["start"] = await server_start(ctx)
+    return data
 
 
 async def server_stop(ctx: CommandContext) -> dict[str, Any]:
@@ -278,7 +297,44 @@ async def server_backup_create(ctx: CommandContext) -> dict[str, Any]:
         resource_id=server_id,
         operation="server.backup.create",
     )
-    return ctx.app.backups.create_backup(Path(record.path), server_id)
+    running = ctx.app.servers.is_process_running(server_id)
+    try:
+        if running:
+            await _flush_world(ctx.app.servers, server_id)
+        # Off the event loop: zipping a world can take minutes.
+        result = await asyncio.to_thread(
+            ctx.app.backups.create_backup, Path(record.path), server_id
+        )
+    finally:
+        if running:
+            try:
+                await ctx.app.servers.console_execute(server_id, "save-on")
+            except Exception:  # noqa: BLE001 — server may have stopped meanwhile
+                logger.warning("save-on after backup failed for %s", server_id)
+    return {**result, "flushed": running}
+
+
+_SAVED_MARKERS = ("saved the game", "saved the world")
+
+
+async def _flush_world(servers: Any, server_id: str, timeout: float = 120.0) -> None:
+    """save-off + save-all flush, then wait for the server to confirm the save."""
+    after = int((await servers.console_read(server_id, limit=1)).get("seq") or 0)
+    await servers.console_execute(server_id, "save-off")
+    await servers.console_execute(server_id, "save-all flush")
+    deadline = time.monotonic() + timeout
+    while (left := deadline - time.monotonic()) > 0:
+        batch = await servers.console_wait(server_id, after_seq=after, timeout=min(left, 5.0))
+        for line in batch.get("lines") or []:
+            text = str(line.get("text") or "").lower()
+            if not text.startswith(">") and any(m in text for m in _SAVED_MARKERS):
+                return
+        after = int(batch.get("next_seq") or after)
+        if not servers.is_process_running(server_id):
+            break
+    raise RuntimeError(
+        f"backup aborted: the server did not confirm 'save-all flush' within {int(timeout)}s"
+    )
 
 
 async def server_backup_restore(ctx: CommandContext) -> dict[str, Any]:
@@ -353,7 +409,6 @@ async def builds_provision(ctx: CommandContext) -> dict[str, Any]:
             include_optional=bool(ctx.params.get("include_optional", False)),
             install_platform=ctx.params.get("install_platform", True) is not False,
             force_platform=bool(ctx.params.get("force_platform", False)),
-            accept_eula=ctx.params.get("accept_eula", True) is not False,
             loader_version=ctx.params.get("loader_version"),
         )
     return await ctx.app.builds.provision(
@@ -379,7 +434,6 @@ async def builds_install(ctx: CommandContext) -> dict[str, Any]:
         include_optional=bool(ctx.params.get("include_optional", False)),
         install_platform=ctx.params.get("install_platform", True) is not False,
         force_platform=bool(ctx.params.get("force_platform", False)),
-        accept_eula=ctx.params.get("accept_eula", True) is not False,
         loader_version=ctx.params.get("loader_version"),
         resolve_deps=bool(ctx.params.get("resolve_deps", False)),
     )
@@ -549,7 +603,6 @@ async def server_clone(ctx: CommandContext) -> dict[str, Any]:
         str(guild_server_id),
         local_name=ctx.params.get("name"),
         download=ctx.params.get("download", True) is not False,
-        accept_eula=ctx.params.get("accept_eula", True) is not False,
         port=int(port) if port is not None else None,
     )
 
@@ -1301,6 +1354,7 @@ def register_all(registry: CommandRegistry) -> None:
     registry.register("server.list", server_list)
     registry.register("server.status", server_status)
     registry.register("server.start", server_start)
+    registry.register("server.eula.accept", server_eula_accept)
     registry.register("server.stop", server_stop)
     registry.register("server.restart", server_restart)
     registry.register("server.refresh", server_refresh)

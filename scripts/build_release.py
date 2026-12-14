@@ -111,6 +111,9 @@ def _run_nuitka() -> Path:
         "--include-module=uvicorn.protocols.websockets.auto",
         "--include-module=uvicorn.lifespan",
         "--include-module=uvicorn.lifespan.on",
+        # Nuitka's self-execution guard treats `cf-agent run -c config.yaml` as `python -c`
+        # and exits; the agent never re-runs itself as a Python interpreter.
+        "--no-deployment-flag=self-execution",
         "--nofollow-import-to=pytest",
         "--nofollow-import-to=tests",
         "--python-flag=-m",

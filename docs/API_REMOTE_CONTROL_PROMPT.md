@@ -153,7 +153,7 @@ Enqueue one command onto that node’s poll queue.
 {
   "action": "server.start",
   "workload_id": "awlk_…",
-  "local_server_id": "srv_e5107f0f5a9d",
+  "local_server_id": "srv_0a1b2c3d4e5f",
   "payload": {
     "accept_eula": true
   },
@@ -179,8 +179,8 @@ Enqueue one command onto that node’s poll queue.
   "action": "server.start",
   "actor_user_id": "usr_…",
   "payload": {
-    "local_server_id": "srv_e5107f0f5a9d",
-    "server_id": "srv_e5107f0f5a9d",
+    "local_server_id": "srv_0a1b2c3d4e5f",
+    "server_id": "srv_0a1b2c3d4e5f",
     "workload_id": "awlk_…",
     "accept_eula": true
   }

@@ -24,7 +24,7 @@ Users should feel like they opened Aternos: big Start, clear Online/Offline, cop
 | Human status: **Online**, **Starting…**, **Offline**, **Crashed** | `dispatched`, HTTP codes as the main message |
 | Settings as **dropdowns and toggles** | `server.properties` dump as the default |
 | Console as a **scrollable log** | Terminal as the only way to change difficulty |
-| Show **server name + build name** (“Playing Valthera”) | Title the page `srv_1hAMv7…` with no friendly name |
+| Show **server name + build name** (“Playing Valthera”) | Title the page `srv_exampl…` with no friendly name |
 | **IDs in small mono text** with copy — secondary lines | IDs as large headers or the only label on a row |
 | Confirm destructive actions in UI (“Stop server?”) | Ask user to type `confirm` |
 | Empty states with one clear next step | Dead ends (“bind failed — see logs”) |
@@ -95,8 +95,8 @@ CultForge is ID-native (`srv_`, `bld_`, `anode_`, `awlk_`, `upsrv_`). The launch
 ### Rules
 
 1. **Never drop IDs** — engineers and guild admins need them for Discord/support; always copyable somewhere on the server page.
-2. **Never lead with IDs** — if the name is “AdAstra”, that’s the H1; `srv_1hAMv7Fw…` is the whisper under it.
-3. **Truncate middle** for long IDs in list rows (`srv_1hAMv7…4n5DWA`); full value in Details + copy payload.
+2. **Never lead with IDs** — if the name is “AdAstra”, that’s the H1; `srv_exampleS…` is the whisper under it.
+3. **Truncate middle** for long IDs in list rows (`srv_exampl…000001`); full value in Details + copy payload.
 4. **No ID soup** — one tertiary line per card max; full table only in collapsed Details.
 5. **Tokens stay hidden** — never show `cagt_`, JWT, or sidecar secrets (IDs yes, credentials no).
 
@@ -105,7 +105,7 @@ CultForge is ID-native (`srv_`, `bld_`, `anode_`, `awlk_`, `upsrv_`). The launch
 ```
 AdAstra                                    [Guild]
 Valthera · Forge 1.20.1
-srv_1hAMv7Fw…4n5DWA  ·  bld_R0MmMc9…  [copy]
+srv_exampleS…000001  ·  bld_example…  [copy]
 ```
 
 ## Where control lives (one picture)
@@ -149,7 +149,7 @@ Deep work happens on **one server page** (below). Everything else is navigation 
 ├──────────────────────────────────────────────────────────┤
 │  ● AdAstra          [Guild]     ONLINE     3 / 20       │
 │     Forge · 1.20.1 · Valthera                            │
-│     srv_1hAMv7… · bld_R0Mm…                    [copy]    │
+│     srv_exampl… · bld_exam…                    [copy]    │
 │     tissues-offense.tun.ply.gg                           │
 │     [ Open ]  [ Copy join ]                              │
 ├──────────────────────────────────────────────────────────┤
@@ -182,7 +182,7 @@ This is the **Aternos server page**. One scroll, no admin jargon.
 ┌─────────────────────────────────────────────────────────────┐
 │  ← Back          AdAstra  [Guild]                             │
 │                  Valthera · Forge 1.20.1                      │
-│                  srv_1hAMv7Fw…4n5DWA                 [copy]   │
+│                  srv_exampleS…000001                 [copy]   │
 │                                                               │
 │     ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │
 │     │   START     │  │   RESTART   │  │    STOP     │        │
@@ -223,8 +223,8 @@ This is the **Aternos server page**. One scroll, no admin jargon.
 │  [ Open full panel on this PC ]  (only if user is on that PC)   │
 │                                                               │
 │  ▼ Server details  (collapsed — expand for full IDs)            │
-│     Server   srv_1hAMv7FwYhYbXXt_4n5DWA              [copy]   │
-│     Build    bld_R0MmMc9w1ozN7x3LH0o5bA              [copy]   │
+│     Server   srv_exampleServerId_000001              [copy]   │
+│     Build    bld_exampleBuildId00000001              [copy]   │
 │     Workload awlk_VgrJJPIHrFopsTjbXXoHjA             [copy]   │
 │     Agent    anode_…                                 [copy]   │
 └─────────────────────────────────────────────────────────────┘
@@ -305,7 +305,7 @@ Fortnite-style browse — cards, not tables.
 │  [art]      │  │  [art]      │  │  [art]      │
 │  Valthera   │  │  Cobblemon  │  │  …          │
 │  Forge 1.20 │  │  Fabric …   │  │             │
-│  bld_R0Mm…  │  │  bld_abc…   │  │             │
+│  bld_exam…  │  │  bld_abc…   │  │             │
 │  [ Install ]│  │  [ Install ]│  │             │
 └─────────────┘  └─────────────┘  └─────────────┘
 ```

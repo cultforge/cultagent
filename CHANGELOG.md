@@ -1,0 +1,31 @@
+# Changelog
+
+## 0.2.4
+
+### Added
+
+- Automation: the cultbridge Forge 1.20.1 server mod is bundled, and the agent can run rules, missions and the Mission Planner against it. See `docs/automation/`.
+- Guild builds: each file is marked client, server or both; the agent installs only server and shared files, and checks every download against its strongest hash (sha512 or sha256).
+- Guild members can start their guild's server from the launcher when the guild allows it (on by default). An unaccepted EULA still needs an owner.
+- Player stats (playtime, blocks, crafting, kills, deaths, distance) and advancements from guild servers are sent to CultForge in batches, kept through outages and never counted twice.
+- Remote panel: the local panel can be used from CultForge through api.cultforge.com. Each remote level (viewer, operator, owner) only gets the routes and commands it is allowed; agent settings, tokens and playit secrets stay local only.
+- Advanced settings: agent-wide `config.yaml` settings (panel port, log level, default Java, cloud sync, automation defaults) and a per-server Advanced tab (auto start, crash restart, stop command, Java). Saving keeps a `config.yaml.bak`.
+- Launcher embed: `?embed=1&theme=dark|light` shows the panel inside the CultForge launcher without its own header.
+- `cf-agent --version`.
+
+### Changed
+
+- Panel rebuilt to the CultForge Gen3 launcher look, with an Automation tab. Fonts are bundled, no Google Fonts.
+- EULA: the agent no longer accepts Mojang's EULA on its own. Starting a server without an accepted EULA fails with `eula_required` and the EULA link. Accept it in the panel ("Accept and start"), with `cf-agent eula-accept`, or with the `server.eula.accept` action; who accepted and when is recorded.
+- Local API is stricter: host allowlist, same-origin checks and JSON-only writes.
+
+### Fixed
+
+- playit claim now finishes from the panel. The agent claims through playit's API, shows the code, link and countdown, and reports rejected, expired or already used codes.
+- Backups of a running server no longer fail with "Permission denied". The agent pauses world saving, flushes, zips, then resumes; an unfinished backup never looks valid.
+- Login approved from the launcher (or the web page) now completes.
+- Release builds: `cf-agent run -c config.yaml` no longer exits with "the program tried to call itself with -c".
+
+### Removed
+
+- A sample build manifest with real guild and build ids at the repo root, and unused Vite template images in the panel.

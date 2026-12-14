@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       include_darwin_amd64:
-        description: "Also build Intel Mac on scarce macos-13 (often queues forever)"
+        description: "Also build Intel Mac on scarce macos-15-intel (often queues forever)"
         type: boolean
         default: false
   pull_request:
@@ -60,15 +60,15 @@ jobs:
           rows = [
               {"os": "windows-latest", "platform_key": "windows-amd64"},
               {"os": "ubuntu-22.04", "platform_key": "linux-amd64"},
-              {"os": "macos-14", "platform_key": "darwin-arm64"},
+              {"os": "macos-15", "platform_key": "darwin-arm64"},
           ]
-          # macos-13 (Intel) is opt-in only — GitHub runners are scarce and queue for hours.
+          # macos-15-intel (Intel) is opt-in only — GitHub runners are scarce and queue for hours.
           # Without it latest.json gets a darwin-amd64 stub with no download (scripts/merge_latest.py).
           want_intel = os.environ.get("EVENT_NAME") == "workflow_dispatch" and (
               os.environ.get("INCLUDE_DARWIN_AMD64", "false").lower() in ("1", "true", "yes")
           )
           if want_intel:
-              rows.append({"os": "macos-13", "platform_key": "darwin-amd64"})
+              rows.append({"os": "macos-15-intel", "platform_key": "darwin-amd64"})
 
           include = json.dumps(rows)
           print("include:", include)

@@ -85,7 +85,7 @@ export function ModsPage() {
         <SearchField value={query} onChange={setQuery} placeholder="Filter mods" />
         <span className="text-[12px] text-fg-3">{mods.length} jars in the mods folder</span>
         <div className="flex-1" />
-        <Button variant="primary" icon={<Wrench />} loading={resolving} disabled={loading} onClick={() => void resolveDeps()} title="Reads the latest Forge crash report or latest.log (mod X requires Y) and installs those libraries from Modrinth.">
+        <Button gate="server.mods.resolve" variant="primary" icon={<Wrench />} loading={resolving} disabled={loading} onClick={() => void resolveDeps()} title="Reads the latest Forge crash report or latest.log (mod X requires Y) and installs those libraries from Modrinth.">
           Resolve dependencies
         </Button>
       </Toolbar>

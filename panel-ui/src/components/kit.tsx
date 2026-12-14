@@ -8,6 +8,7 @@ import { NavLink } from "react-router-dom";
 import { AlertTriangle, RefreshCw, Search, X } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Button } from "./Button";
+import { useBlock } from "../lib/remote";
 
 export type KitTone = "neutral" | "accent" | "ok" | "warn" | "bad" | "info";
 
@@ -261,14 +262,16 @@ export function ToggleRow({ label, hint, children }: { label: ReactNode; hint?: 
   );
 }
 
-export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+export function Switch({ checked, onChange, label, disabled, gate }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; gate?: string }) {
+  const blocked = useBlock(gate);
   return (
     <button
+      title={blocked ?? undefined}
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      disabled={disabled}
+      disabled={disabled || !!blocked}
       onClick={() => onChange(!checked)}
       className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40", checked ? "bg-accent" : "bg-white/[0.12]")}
     >
@@ -278,7 +281,8 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
 }
 
 /** Sticky "Unsaved changes" bar at the bottom of a settings page. */
-export function SaveBar({ dirty, saving, onDiscard, onSave, blocked, label = "Unsaved changes" }: { dirty: boolean; saving?: boolean; onDiscard: () => void; onSave: () => void; blocked?: string | null; label?: ReactNode }) {
+export function SaveBar({ dirty, saving, onDiscard, onSave, blocked, label = "Unsaved changes", gate }: { dirty: boolean; saving?: boolean; onDiscard: () => void; onSave: () => void; blocked?: string | null; label?: ReactNode; gate?: string }) {
+  blocked = useBlock(gate) ?? blocked;
   if (!dirty) return null;
   return (
     <div role="status" className="cf-bottom-safe sticky bottom-4 z-20 mx-auto mt-6 flex max-w-[920px] items-center gap-3 rounded-lg border border-line-2 bg-ink-3 py-2 pl-4 pr-2 shadow-[0_16px_48px_-12px_rgb(0_0_0/0.9)]">

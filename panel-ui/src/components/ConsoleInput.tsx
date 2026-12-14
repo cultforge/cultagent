@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "./Button";
 import { completeConsole, suggestConsole, type Suggestion } from "../lib/mcCommands";
+import { useBlock } from "../lib/remote";
 
 type Props = {
   value: string;
@@ -8,6 +9,8 @@ type Props = {
   onSubmit: (command: string) => void | Promise<void>;
   disabled?: boolean;
   placeholder?: string;
+  /** Remote mode gate, see Button. */
+  gate?: string;
 };
 
 export function ConsoleInput({
@@ -16,7 +19,13 @@ export function ConsoleInput({
   onSubmit,
   disabled,
   placeholder = "Type a command — Tab to complete…",
+  gate,
 }: Props) {
+  const blocked = useBlock(gate);
+  if (blocked) {
+    disabled = true;
+    placeholder = blocked;
+  }
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);

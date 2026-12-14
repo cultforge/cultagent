@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { lineText } from "../components/ConsoleLog";
+import { REMOTE } from "../lib/embed";
 
 type WsMsg = {
   type?: string;
@@ -116,6 +117,11 @@ export function useConsoleWs(serverId: string) {
 
     const connect = () => {
       if (closed) return;
+      // The cloud relay carries HTTP only: remote mode polls the console route instead.
+      if (REMOTE) {
+        startPoll();
+        return;
+      }
       let ws: WebSocket;
       try {
         ws = new WebSocket(wsUrl(serverId));

@@ -44,7 +44,7 @@ export function TerminalPage() {
       <div className="flex min-h-0 flex-1 flex-col p-3">
         <ConsoleLog lines={lines} base={base} empty="No output yet. Start the server to see its log." />
         <div className="mt-3">
-          <ConsoleInput value={cmd} onChange={setCmd} onSubmit={send} disabled={sending} />
+          <ConsoleInput gate="POST /v1/servers/{id}/console" value={cmd} onChange={setCmd} onSubmit={send} disabled={sending} />
         </div>
       </div>
     </div>

@@ -74,17 +74,17 @@ export function AdminPage() {
     <div className="space-y-5">
       <Panel title="Power" meta={<StatusChip state={status.state} />}>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" icon={<Play />} disabled={busy || running} onClick={() => act("start")}>
+          <Button gate="POST /v1/servers/{id}/start" variant="primary" icon={<Play />} disabled={busy || running} onClick={() => act("start")}>
             Start
           </Button>
-          <Button icon={<RotateCw />} disabled={busy || !running} onClick={() => act("restart")}>
+          <Button gate="POST /v1/servers/{id}/restart" icon={<RotateCw />} disabled={busy || !running} onClick={() => act("restart")}>
             Restart
           </Button>
-          <Button variant="danger" icon={<Square />} disabled={busy || !running} onClick={() => act("stop")}>
+          <Button gate="POST /v1/servers/{id}/stop" variant="danger" icon={<Square />} disabled={busy || !running} onClick={() => act("stop")}>
             Stop
           </Button>
           <span className="mx-1 h-5 w-px bg-line" />
-          <Button variant="ghost" loading={eulaBusy} onClick={acceptEula} title="Writes eula=true. Minecraft will not start until the EULA is accepted.">
+          <Button gate="POST /v1/servers/{id}/eula" variant="ghost" loading={eulaBusy} onClick={acceptEula} title="Writes eula=true. Minecraft will not start until the EULA is accepted.">
             Accept Minecraft EULA
           </Button>
           <span className="ml-auto text-[11.5px] text-fg-3">Stop and restart wait half a second so a mis-click can be caught.</span>
@@ -112,10 +112,10 @@ export function AdminPage() {
                 const name = p.minecraft_name || p.name || "?";
                 return (
                   <span className="inline-flex gap-1">
-                    <Button size="sm" variant="ghost" disabled={playerBusy != null} onClick={() => playerAction("kick", name)}>
+                    <Button gate="POST /v1/servers/{id}/console" size="sm" variant="ghost" disabled={playerBusy != null} onClick={() => playerAction("kick", name)}>
                       Kick
                     </Button>
-                    <Button size="sm" variant="ghost" className="!text-bad" disabled={playerBusy != null} onClick={() => window.confirm(`Ban ${name}?`) && playerAction("ban", name)}>
+                    <Button gate="POST /v1/servers/{id}/console" size="sm" variant="ghost" className="!text-bad" disabled={playerBusy != null} onClick={() => window.confirm(`Ban ${name}?`) && playerAction("ban", name)}>
                       Ban
                     </Button>
                   </span>

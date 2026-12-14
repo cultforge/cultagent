@@ -15,6 +15,7 @@ import { SettingsForm } from "../components/SettingsForm";
 import type { ShellOutlet } from "../components/Shell";
 import { cultApi, humanizeError, type ClaimStatus, type NetworkStatus, type SettingSpec, type SettingValues } from "../lib/api";
 import { cn } from "../lib/cn";
+import { useBlock } from "../lib/remote";
 
 type Details = NonNullable<NetworkStatus["details"]> & {
   claim?: ClaimStatus;
@@ -84,7 +85,7 @@ function ClaimCard({ claim, busy, onCancel }: { claim: ClaimStatus; busy: boolea
               Open claim page
             </Button>
           )}
-          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          <Button gate="playit.claim.cancel" variant="ghost" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
         </div>
@@ -114,6 +115,8 @@ export function NetworkPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [claim, setClaim] = useState<ClaimStatus | null>(null);
   const [secret, setSecret] = useState("");
+  // The secret must never be typed into a relayed panel: hide the field, not just the button.
+  const secretBlocked = useBlock("playit.secret");
 
   const refresh = useCallback(async () => {
     try {
@@ -283,7 +286,7 @@ export function NetworkPage() {
                     ? "playit has no macOS release binary yet. Build it from source and set a custom binary under Advanced below."
                     : "Downloads the official playit v0.17.1 release from GitHub into the agent's data folder."}
                 </p>
-                <Button size="sm" icon={<Download />} loading={busy === "install"} disabled={!!busy} onClick={() => run("install", async () => {
+                <Button gate="playit.setup" size="sm" icon={<Download />} loading={busy === "install"} disabled={!!busy} onClick={() => run("install", async () => {
                   await command("playit.setup", { claim: false, open_browser: false, wait_exchange: false });
                   setFlash({ msg: "playit agent downloaded", ok: true });
                 })}>
@@ -296,7 +299,7 @@ export function NetworkPage() {
                 {hasSecret && !claimShown ? (
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-fg-2">Claimed. The secret is stored in playit.toml on this computer.</span>
-                    <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => {
+                    <Button gate="playit.claim.start" size="sm" variant="ghost" disabled={!!busy} onClick={() => {
                       if (confirm("Claim again and replace the stored secret? The old playit agent stops working here.")) void startClaim(true);
                     }}>
                       Claim again
@@ -312,11 +315,14 @@ export function NetworkPage() {
                         {liveClaim!.message}
                       </Callout>
                     )}
-                    <Button size="sm" variant="primary" icon={<Plug />} loading={busy === "claim"} disabled={!!busy} onClick={() => startClaim(hasSecret)}>
+                    <Button gate="playit.claim.start" size="sm" variant="primary" icon={<Plug />} loading={busy === "claim"} disabled={!!busy} onClick={() => startClaim(hasSecret)}>
                       {claimEnded ? "Start a new claim" : "Start claim"}
                     </Button>
                   </>
                 )}
+                {secretBlocked ? (
+                  <p className="m-0 text-[11.5px] text-fg-3">Pasting a secret key: {secretBlocked}</p>
+                ) : (
                 <details className="group rounded-md border border-line">
                   <summary className="cursor-pointer list-none px-3 py-2 text-[12px] text-fg-2 hover:text-fg">Paste a secret key instead</summary>
                   <form className="flex flex-wrap gap-2 border-t border-line p-3" onSubmit={saveSecret}>
@@ -340,13 +346,14 @@ export function NetworkPage() {
                     </p>
                   </form>
                 </details>
+                )}
               </Step>
 
               <Step n={3} done={tunnelReady} active={hasSecret && !tunnelReady} title="Minecraft Java tunnel">
                 <p className="m-0">
                   Creates or fixes a Minecraft Java tunnel to <Mono>{playit?.target || "127.0.0.1:25565"}</Mono> through the playit API, and starts the agent.
                 </p>
-                <Button size="sm" disabled={!hasSecret || !!busy} loading={busy === "tunnel"} onClick={() => run("tunnel", async () => {
+                <Button gate="playit.tunnel.ensure" size="sm" disabled={!hasSecret || !!busy} loading={busy === "tunnel"} onClick={() => run("tunnel", async () => {
                   const data = await command("playit.tunnel.ensure");
                   const pub = (data.public_endpoint as string) || ((data.tunnel as { public_endpoint?: string } | undefined)?.public_endpoint);
                   if (data.tunnel_error) setFlash({ msg: String(data.tunnel_error), ok: false });
@@ -358,7 +365,7 @@ export function NetworkPage() {
 
               <Step n={4} done={running && provider === "playit"} active={hasSecret && !running} title="Run playit">
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="primary" icon={<Play />} disabled={!hasSecret || !!busy} loading={busy === "start"} onClick={() => run("start", async () => {
+                  <Button gate="playit.start" size="sm" variant="primary" icon={<Play />} disabled={!hasSecret || !!busy} loading={busy === "start"} onClick={() => run("start", async () => {
                     await command("network.use", { provider: "playit" });
                     const data = await command("playit.start");
                     const pub = (data.public_endpoint as string) || ((data.tunnel as { public_endpoint?: string } | undefined)?.public_endpoint);
@@ -367,13 +374,13 @@ export function NetworkPage() {
                   })}>
                     Use playit and start
                   </Button>
-                  <Button size="sm" icon={<Square />} disabled={!running || !!busy} loading={busy === "stop"} onClick={() => run("stop", async () => {
+                  <Button gate="playit.stop" size="sm" icon={<Square />} disabled={!running || !!busy} loading={busy === "stop"} onClick={() => run("stop", async () => {
                     await command("playit.stop");
                     setFlash({ msg: "playit stopped", ok: true });
                   })}>
                     Stop
                   </Button>
-                  <Button size="sm" variant="ghost" icon={<Unplug />} disabled={provider === "direct" || !!busy} loading={busy === "direct"} onClick={() => run("direct", async () => {
+                  <Button gate="network.use" size="sm" variant="ghost" icon={<Unplug />} disabled={provider === "direct" || !!busy} loading={busy === "direct"} onClick={() => run("direct", async () => {
                     await command("network.use", { provider: "direct" });
                     setFlash({ msg: "Using direct / LAN", ok: true });
                   })}>
@@ -412,13 +419,13 @@ export function NetworkPage() {
 
         <div className="max-w-[980px]">
           <h2 className="m-0 mt-2 text-[15px] font-semibold text-fg">Advanced</h2>
-          <SettingsForm specs={PLAYIT_SPECS} values={advancedValues} onSave={saveAdvanced} intro={{ "playit tunnel": "Saved on this computer. Region and tunnel type are fixed (global, Minecraft Java)." }} />
+          <SettingsForm gate="network.use" specs={PLAYIT_SPECS} values={advancedValues} onSave={saveAdvanced} intro={{ "playit tunnel": "Saved on this computer. Region and tunnel type are fixed (global, Minecraft Java)." }} />
           <DangerZone className="mt-4">
             <DangerRow
               title="Reset playit"
               desc="Stops playit, deletes the stored secret and switches back to direct / LAN. You need to claim again afterwards."
               action={
-                <Button size="sm" variant="danger" disabled={!!busy} loading={busy === "reset"} onClick={() => {
+                <Button gate="playit.reset" size="sm" variant="danger" disabled={!!busy} loading={busy === "reset"} onClick={() => {
                   if (!confirm("Stop playit and delete the stored secret on this computer?")) return;
                   void run("reset", async () => {
                     await command("playit.reset");

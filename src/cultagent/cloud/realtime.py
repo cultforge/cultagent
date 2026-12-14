@@ -31,6 +31,7 @@ class CloudRealtime:
         self._ws: Any = None
         self._reader_task: asyncio.Task[None] | None = None
         self._last_telemetry = 0.0
+        self._relay_tasks: set[asyncio.Task[None]] = set()
 
     def status_dict(self) -> dict[str, Any]:
         return {
@@ -115,6 +116,8 @@ class CloudRealtime:
                 "open_timeout": 20,
                 "ping_interval": 20,
                 "ping_timeout": 20,
+                # Relay requests carry up to 1 MiB of body (base64 + envelope).
+                "max_size": 4 * 1024 * 1024,
             }
             params = inspect.signature(websockets.connect).parameters
             if "additional_headers" in params:
@@ -201,6 +204,12 @@ class CloudRealtime:
             if token:
                 await self.control_plane._execute_command(token, msg)  # noqa: SLF001
             return
+        if mtype == "relay.request":
+            # Remote panel call: run concurrently so a slow route never blocks the link.
+            task = asyncio.create_task(self._relay(msg))
+            self._relay_tasks.add(task)
+            task.add_done_callback(self._relay_tasks.discard)
+            return
         if mtype == "desired_missions":
             await self.control_plane._apply_desired_missions(msg)  # noqa: SLF001
             return
@@ -209,6 +218,17 @@ class CloudRealtime:
             desired = msg.get("desired_workloads") or msg.get("workloads") or []
             if token and isinstance(desired, list):
                 await self.control_plane._sync_workloads(token, desired)  # noqa: SLF001
+
+    async def _relay(self, msg: dict[str, Any]) -> None:
+        from cultagent.web.remote import handle_relay_request
+
+        try:
+            reply = await handle_relay_request(self.app, msg)
+        except Exception:  # noqa: BLE001
+            logger.exception("Relay request failed")
+            reply = {"type": "relay.response", "request_id": msg.get("request_id"), "status": 500,
+                     "headers": {"content-type": "application/json"}, "body": {"ok": False, "error": "relay_internal_error"}}
+        await self._ws_send(reply)
 
     async def _ws_send(self, payload: dict[str, Any]) -> None:
         if self._ws is None:

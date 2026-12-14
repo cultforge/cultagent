@@ -62,7 +62,7 @@ export function BackupsPage() {
           Zip snapshots of the server folder{items.length ? ` · ${items.length} kept · ${fmtSize(total)}` : ""}
         </span>
         <div className="flex-1" />
-        <Button variant="primary" icon={<Archive />} loading={busy} onClick={create}>
+        <Button gate="POST /v1/servers/{id}/backups" variant="primary" icon={<Archive />} loading={busy} onClick={create}>
           Create backup
         </Button>
       </Toolbar>

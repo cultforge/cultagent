@@ -90,7 +90,7 @@ export function ServerOverviewPage() {
           <div className="flex h-[340px] flex-col p-3">
             <ConsoleLog lines={lines} empty={consoleLoaded ? "No output yet. Start the server to see its log." : "Loading…"} />
             <div className="mt-3">
-              <ConsoleInput value={cmd} onChange={setCmd} onSubmit={sendCmd} />
+              <ConsoleInput gate="POST /v1/servers/{id}/console" value={cmd} onChange={setCmd} onSubmit={sendCmd} />
             </div>
           </div>
         </Panel>

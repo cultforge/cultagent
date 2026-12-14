@@ -102,7 +102,7 @@ export function DashboardPage() {
             icon={<AlertTriangle />}
             title={`${crashed.length} server${crashed.length === 1 ? "" : "s"} crashed`}
             action={
-              <Button size="sm" variant="danger" loading={busyId === crashed[0].server.server_id} onClick={() => act(crashed[0].server.server_id, "start")}>
+              <Button gate="POST /v1/servers/{id}/start" size="sm" variant="danger" loading={busyId === crashed[0].server.server_id} onClick={() => act(crashed[0].server.server_id, "start")}>
                 Start {crashed[0].server.name}
               </Button>
             }

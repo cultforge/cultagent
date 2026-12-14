@@ -529,7 +529,7 @@ export function NewServerPage() {
                   Continue
                 </Button>
               ) : (
-                <Button variant="primary" size="xl" disabled={busy} onClick={submitScratch}>
+                <Button gate="POST /v1/servers" variant="primary" size="xl" disabled={busy} onClick={submitScratch}>
                   {busy ? "Creating…" : "Create server"}
                 </Button>
               )}
@@ -625,6 +625,7 @@ export function NewServerPage() {
               Back
             </Button>
             <Button
+              gate="server.clone"
               variant="primary"
               disabled={busy || !pickedGuild}
               onClick={submitClone}
@@ -726,6 +727,7 @@ export function NewServerPage() {
               Back
             </Button>
             <Button
+              gate="builds.provision"
               variant="primary"
               disabled={busy || !pickedBuild}
               onClick={submitBuild}

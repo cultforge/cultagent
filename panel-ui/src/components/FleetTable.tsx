@@ -85,11 +85,11 @@ export function FleetTable({ rows, loading, error, onRetry, busyId, onAction, em
             return (
               <span onClick={(e) => e.stopPropagation()} className="inline-flex">
                 {isRunning(r.status.state) ? (
-                  <Button size="sm" variant="ghost" icon={<Square />} loading={busy} onClick={() => onAction(id, "stop")}>
+                  <Button gate="POST /v1/servers/{id}/stop" size="sm" variant="ghost" icon={<Square />} loading={busy} onClick={() => onAction(id, "stop")}>
                     Stop
                   </Button>
                 ) : (
-                  <Button size="sm" variant="ghost" icon={<Play />} loading={busy} onClick={() => onAction(id, "start")}>
+                  <Button gate="POST /v1/servers/{id}/start" size="sm" variant="ghost" icon={<Play />} loading={busy} onClick={() => onAction(id, "start")}>
                     Start
                   </Button>
                 )}

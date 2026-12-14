@@ -200,7 +200,7 @@ function RulesTab({ sid, setFlash }: { sid: string; setFlash: Flash }) {
         { id: "repeat", header: "Repeat", width: 110, cell: (r) => human(r.repeat) },
         { id: "state", header: "State", width: 110, sort: (r) => r.state, cell: (r) => pill(r.state) },
         { id: "updated", header: "Updated", width: 100, align: "right", sort: (r) => r.updated_at, cell: (r) => <RelTime at={r.updated_at} /> },
-        { id: "on", header: "On", width: 64, align: "right", cell: (r) => <Switch label={`Enable ${r.name || r.rule_id}`} checked={!!r.enabled} disabled={busy === r.rule_id} onChange={(v) => toggle(r, v)} /> },
+        { id: "on", header: "On", width: 64, align: "right", cell: (r) => <Switch gate="POST /v1/servers/{id}/automation/rules/{rule}:toggle" label={`Enable ${r.name || r.rule_id}`} checked={!!r.enabled} disabled={busy === r.rule_id} onChange={(v) => toggle(r, v)} /> },
       ]}
     />
   );
@@ -241,9 +241,9 @@ function MissionsTab({ sid, setFlash }: { sid: string; setFlash: Flash }) {
           align: "right",
           cell: (m) =>
             m.state === "pending_approval" ? (
-              <Button size="sm" variant="ghost" onClick={() => act(m, "approve")}>Approve</Button>
+              <Button gate="POST /v1/servers/{id}/missions/{m}:approve" size="sm" variant="ghost" onClick={() => act(m, "approve")}>Approve</Button>
             ) : m.state === "active" ? (
-              <Button size="sm" variant="ghost" onClick={() => act(m, "withdraw")}>Withdraw</Button>
+              <Button gate="POST /v1/servers/{id}/missions/{m}:withdraw" size="sm" variant="ghost" onClick={() => act(m, "withdraw")}>Withdraw</Button>
             ) : null,
         },
       ]}
@@ -285,9 +285,9 @@ function ExecutionsTab({ sid, setFlash }: { sid: string; setFlash: Flash }) {
           align: "right",
           cell: (x) =>
             x.state === "failed" || x.state === "dead" ? (
-              <Button size="sm" variant="ghost" onClick={() => act(x, "retry")}>Retry</Button>
+              <Button gate="POST /v1/servers/{id}/automation/executions/{x}:retry" size="sm" variant="ghost" onClick={() => act(x, "retry")}>Retry</Button>
             ) : x.state === "pending" || x.state === "retrying" ? (
-              <Button size="sm" variant="ghost" onClick={() => act(x, "cancel")}>Cancel</Button>
+              <Button gate="POST /v1/servers/{id}/automation/executions/{x}:cancel" size="sm" variant="ghost" onClick={() => act(x, "cancel")}>Cancel</Button>
             ) : null,
         },
       ]}
@@ -368,18 +368,18 @@ function AutomationSettings({ sid, status, onSaved, setFlash }: { sid: string; s
     <div>
       <SettingsSection title="Automation" desc="Tracks player progress through the CultBridge mod and pays out rule and mission rewards. Changes apply on the next start.">
         <ToggleRow label="Automation for this server" hint={status.eligible ? "Forge 1.20.1 with the bridge mod." : human(status.eligibility)}>
-          <Switch label="Automation for this server" checked={draft.enabled} onChange={set("enabled")} />
+          <Switch gate="POST /v1/servers/{id}/automation" label="Automation for this server" checked={draft.enabled} onChange={set("enabled")} />
         </ToggleRow>
       </SettingsSection>
       <SettingsSection title="Missions" desc="Where missions come from.">
         <ToggleRow label="Mission planner" hint="Generates missions from the item economy and how players play.">
-          <Switch label="Mission planner" checked={draft.planner} onChange={set("planner")} />
+          <Switch gate="POST /v1/servers/{id}/automation" label="Mission planner" checked={draft.planner} onChange={set("planner")} />
         </ToggleRow>
         <ToggleRow label="Guild missions" hint="Accept missions your guild publishes from CultForge.">
-          <Switch label="Guild missions" checked={draft.guild_missions} onChange={set("guild_missions")} />
+          <Switch gate="POST /v1/servers/{id}/automation" label="Guild missions" checked={draft.guild_missions} onChange={set("guild_missions")} />
         </ToggleRow>
       </SettingsSection>
-      <SaveBar dirty={dirty} saving={saving} onDiscard={() => setDraft(saved)} onSave={save} />
+      <SaveBar gate="POST /v1/servers/{id}/automation" dirty={dirty} saving={saving} onDiscard={() => setDraft(saved)} onSave={save} />
     </div>
   );
 }

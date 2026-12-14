@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { cn } from "../lib/cn";
+import { useBlock } from "../lib/remote";
 
 type Variant = "primary" | "danger" | "ghost" | "default" | "outline";
 type Size = "sm" | "md" | "xl";
@@ -19,6 +20,8 @@ type Props = {
   href?: string;
   target?: string;
   rel?: string;
+  /** Remote mode: "METHOD /v1/path" or a /v1/command name; disabled with the agent's reason when not allowed. */
+  gate?: string;
 };
 
 // Same variants as the launcher's ui/Button ("default" is its "secondary").
@@ -56,7 +59,9 @@ export function Spinner({ className }: { className?: string }) {
   );
 }
 
-export function Button({ children, className, variant = "default", size = "md", disabled, loading, icon, title, onClick, type = "button", href, target, rel }: Props) {
+export function Button({ children, className, variant = "default", size = "md", disabled, loading, icon, title, onClick, type = "button", href, target, rel, gate }: Props) {
+  const blocked = useBlock(gate);
+  if (blocked) disabled = true;
   const cls = cn(
     "inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-[background,color,filter,border-color] duration-150 [&_svg]:size-3.5 [&_svg]:shrink-0",
     VARIANTS[variant],
@@ -87,9 +92,11 @@ export function Button({ children, className, variant = "default", size = "md", 
       </a>
     );
   }
-  return (
+  const button = (
     <button type={type} className={cls} disabled={disabled || loading} onClick={onClick} title={title}>
       {body}
     </button>
   );
+  // A disabled button gets no hover, so the reason sits on a wrapper.
+  return blocked ? <span className="inline-flex cursor-not-allowed" title={blocked}>{button}</span> : button;
 }

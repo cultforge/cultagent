@@ -128,15 +128,15 @@ export function ServerLayout() {
           <div className="flex shrink-0 items-center gap-2">
             {running ? (
               <>
-                <Button size="md" icon={<RotateCw />} disabled={busy} onClick={() => act("restart")}>
+                <Button gate="POST /v1/servers/{id}/restart" size="md" icon={<RotateCw />} disabled={busy} onClick={() => act("restart")}>
                   Restart
                 </Button>
-                <Button size="md" variant="danger" icon={<Square />} disabled={busy} onClick={() => act("stop")}>
+                <Button gate="POST /v1/servers/{id}/stop" size="md" variant="danger" icon={<Square />} disabled={busy} onClick={() => act("stop")}>
                   Stop
                 </Button>
               </>
             ) : (
-              <Button size="md" variant="primary" icon={<Play />} loading={busy} onClick={() => act("start")}>
+              <Button gate="POST /v1/servers/{id}/start" size="md" variant="primary" icon={<Play />} loading={busy} onClick={() => act("start")}>
                 Start
               </Button>
             )}

@@ -545,7 +545,6 @@ def server_create_cmd(
     download: bool = typer.Option(
         False, "--download", help="Download/install server files for --loader"
     ),
-    accept_eula: bool = typer.Option(False, "--accept-eula"),
     interactive: bool = typer.Option(
         False, "--interactive", "-i", help="Prompt for name/loader/version"
     ),
@@ -561,7 +560,7 @@ def server_create_cmd(
     """
 
     async def _run() -> None:
-        nonlocal name, version, loader, download, accept_eula
+        nonlocal name, version, loader, download
         agent = create_app(str(config) if config else None)
         agent.bootstrap_identity()
 
@@ -582,8 +581,6 @@ def server_create_cmd(
             version = version or (ver or None)
             if not download:
                 download = confirm("Download/install now?", default=True)
-            if not accept_eula:
-                accept_eula = confirm("Accept Minecraft EULA?", default=True)
 
         assert name
         loader = loader or "vanilla"
@@ -594,7 +591,6 @@ def server_create_cmd(
                 minecraft_version=version,
                 loader=loader,
                 port=port,
-                accept_eula=accept_eula,
                 download_jar=download,
             )
             await agent.audit.record(
@@ -617,7 +613,6 @@ async def _server_clone_flow(
     name: str | None = None,
     port: int | None = None,
     download: bool = True,
-    accept_eula: bool = True,
 ) -> int:
     """Shared clone UX: `?` lists guild servers; otherwise clones by id."""
     from cultagent.builds import BuildsOrchestrator
@@ -684,7 +679,6 @@ async def _server_clone_flow(
                 "name": name,
                 "port": port,
                 "download": download,
-                "accept_eula": accept_eula,
             },
         )
     if dump_json is not None:
@@ -734,7 +728,6 @@ def server_clone_cmd(
     no_download: bool = typer.Option(
         False, "--no-download", help="Skip jar download even if version is known"
     ),
-    no_eula: bool = typer.Option(False, "--no-eula", help="Do not auto-accept EULA"),
     config: Optional[Path] = typer.Option(None, "--config", "-c"),
     dump_json: Optional[Path] = _dump_opt(),
 ) -> None:
@@ -757,7 +750,6 @@ def server_clone_cmd(
             name=name,
             port=port,
             download=not no_download,
-            accept_eula=not no_eula,
         )
         if code:
             raise typer.Exit(code=code)
@@ -812,29 +804,46 @@ def server_install_cmd(
 @app.command("eula-accept")
 def eula_accept_cmd(
     server_id: Optional[str] = typer.Argument(None),
+    yes: bool = typer.Option(False, "--yes", "-y", help="I have read and accept the EULA"),
+    start: bool = typer.Option(False, "--start", help="Start the server after accepting"),
     config: Optional[Path] = typer.Option(None, "--config", "-c"),
     dump_json: Optional[Path] = _dump_opt(),
 ) -> None:
-    """Accept the Minecraft EULA for a server (writes eula.txt)."""
+    """Show Mojang's Minecraft EULA link and accept it for a server (writes eula.txt)."""
 
     async def _run() -> None:
         agent = create_app(str(config) if config else None)
         agent.bootstrap_identity()
         sid = await _pick_server_id(agent, server_id)
-        with spinner("Writing eula.txt…"):
-            result = await agent.servers.accept_eula(sid)
-        _out(
-            result if isinstance(result, dict) else {"ok": True, "data": result},
-            dump_json=dump_json,
-        )
+        result = await _eula_accept_flow(agent, sid, yes=yes, start=start)
+        _emit(result, dump_json=dump_json, printer=print_result)
+        if not result.get("ok"):
+            raise typer.Exit(code=1)
 
     asyncio.run(_run())
+
+
+async def _eula_accept_flow(agent: Any, sid: str, *, yes: bool, start: bool) -> dict[str, Any]:
+    """Explicit EULA acceptance: show the link, ask, then dispatch server.eula.accept."""
+    from cultagent.servers.eula import EULA_URL
+
+    rprint(f"[bold]{sid}[/bold] needs the Minecraft EULA: [cyan]{EULA_URL}[/cyan]")
+    if not yes and not confirm("Do you accept the Minecraft EULA?", default=False):
+        return {"ok": False, "command": "server.eula.accept", "data": {}, "error": "EULA not accepted"}
+    with spinner("Accepting EULA…" + (" and starting" if start else "")):
+        return await agent.dispatch(
+            "server.eula.accept",
+            resource_id=sid,
+            params={"accept": True, "start": start, "via": "cli"},
+        )
 
 
 @app.command("server-start")
 def server_start_cmd(
     server_id: Optional[str] = typer.Argument(None),
-    accept_eula: bool = typer.Option(False, "--accept-eula"),
+    accept_eula: bool = typer.Option(
+        False, "--accept-eula", help="Accept the Minecraft EULA (aka.ms/MinecraftEULA) if needed"
+    ),
     config: Optional[Path] = typer.Option(None, "--config", "-c"),
     dump_json: Optional[Path] = _dump_opt(),
 ) -> None:
@@ -845,11 +854,9 @@ def server_start_cmd(
         agent.bootstrap_identity()
         sid = await _pick_server_id(agent, server_id)
         with spinner(f"Starting {sid}…"):
-            result = await agent.dispatch(
-                "server.start",
-                resource_id=sid,
-                params={"accept_eula": accept_eula},
-            )
+            result = await agent.dispatch("server.start", resource_id=sid)
+        if (result.get("data") or {}).get("eula_required"):
+            result = await _eula_accept_flow(agent, sid, yes=accept_eula, start=True)
         _emit(result, dump_json=dump_json, printer=print_result)
         if not result.get("ok"):
             raise typer.Exit(code=1)
@@ -1300,7 +1307,6 @@ def build_cmd(
                     "include_optional": optional,
                     "install_platform": not skip_platform,
                     "force_platform": force_platform,
-                    "accept_eula": True,
                 },
             )
         _emit(result, dump_json=dump_json, printer=print_result)

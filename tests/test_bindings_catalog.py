@@ -248,8 +248,8 @@ async def test_start_installs_missing_jar(
 
     started: list[dict[str, Any]] = []
 
-    async def fake_start(server_id: str, *, accept_eula: bool = False) -> dict[str, Any]:
-        started.append({"server_id": server_id, "accept_eula": accept_eula})
+    async def fake_start(server_id: str) -> dict[str, Any]:
+        started.append({"server_id": server_id})
         return {"server_id": server_id, "state": "starting"}
 
     monkeypatch.setattr(
@@ -265,4 +265,5 @@ async def test_start_installs_missing_jar(
     )
     assert result["ok"] is True
     assert installed == ["bld_pack"]
-    assert started == [{"server_id": "srv_1hAMv7Fw", "accept_eula": True}]
+    # accept_eula is ignored: only server.eula.accept may accept the EULA.
+    assert started == [{"server_id": "srv_1hAMv7Fw"}]

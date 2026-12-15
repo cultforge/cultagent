@@ -15,7 +15,7 @@ shipped as one Nuitka binary per platform plus `latest.json`, the feed agents se
 | Default branch | `main` (it is `v0.2.3`, commit `9119d33`) |
 | Main checkout on glitch | `G:\CultForge\library\pYThON\cultserve\0.1` (branch `main`) |
 | Release worktrees | `0.1-automation` (`feat/automation-missions`), `0.1-optional` (`feat/manifest-optional`), `0.1-push` (`chore/push-and-brakes`) |
-| Version | `0.2.6`, in `pyproject.toml` **and** `src/cultagent/__init__.py` |
+| Version | `0.2.7`, in `pyproject.toml` **and** `src/cultagent/__init__.py` |
 
 `0.1-release` (`fix/agent-release-blockers`) and `0.1-clean` (`chore/clean-release`) are already
 merged into `feat/automation-missions`. Don't merge them again.

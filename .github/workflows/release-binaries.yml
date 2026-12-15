@@ -162,8 +162,10 @@ jobs:
           if-no-files-found: error
 
   merge-latest:
-    if: github.event_name != 'pull_request'
-    # Runs only when every platform built and passed its tests.
+    # Publishes once Windows and Linux are built (merge_latest.py refuses without them), so a
+    # macOS runner GitHub never assigns can't hold the release back; re-running the macOS job
+    # re-runs this one and adds it. A platform whose tests fail uploads no artifact.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     needs: build
     runs-on: ubuntu-22.04
     steps:

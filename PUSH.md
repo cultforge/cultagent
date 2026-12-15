@@ -15,7 +15,7 @@ shipped as one Nuitka binary per platform plus `latest.json`, the feed agents se
 | Default branch | `main` (it is `v0.2.3`, commit `9119d33`) |
 | Main checkout on glitch | `G:\CultForge\library\pYThON\cultserve\0.1` (branch `main`) |
 | Release worktrees | `0.1-automation` (`feat/automation-missions`), `0.1-optional` (`feat/manifest-optional`), `0.1-push` (`chore/push-and-brakes`) |
-| Version | `0.2.4`, in `pyproject.toml` **and** `src/cultagent/__init__.py` |
+| Version | `0.2.5`, in `pyproject.toml` **and** `src/cultagent/__init__.py` |
 
 `0.1-release` (`fix/agent-release-blockers`) and `0.1-clean` (`chore/clean-release`) are already
 merged into `feat/automation-missions`. Don't merge them again.
@@ -90,7 +90,7 @@ For this release: `v0.2.4`. Never move or reuse a pushed tag; ship `v0.2.5` inst
 1. `select`: fails unless the tag equals `v` + the version in `pyproject.toml` and `__init__.py`.
 2. `build` on `windows-latest`, `ubuntu-22.04`, `macos-14`: `pytest -q` (must pass), panel build,
    Nuitka binary, smoke test (`--help`).
-3. `merge-latest` (only if every build passed): `scripts/merge_latest.py` writes `latest.json`
+3. `merge-latest` (once Windows and Linux built; macOS is added when its job finishes or is re-run): `scripts/merge_latest.py` writes `latest.json`
    (per-platform `filelink` + `sha256`; a `darwin-amd64` stub with no download unless the Intel
    build ran) and `SHA256SUMS.txt`, and refuses on a tag/version or hash mismatch.
 4. Publishes the GitHub release `vX.Y.Z` (not draft, not prerelease, **marked Latest**) with the

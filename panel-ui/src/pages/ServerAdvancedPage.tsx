@@ -51,6 +51,7 @@ export function ServerAdvancedPage() {
       ) : (
         <SettingsForm
           gate="PUT /v1/servers/{id}/settings"
+          serverId={serverId}
           specs={data.specs}
           values={data.values}
           onSave={save}

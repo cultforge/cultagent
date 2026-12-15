@@ -18,11 +18,7 @@ from typing import Any
 
 from cultagent.servers.console import ConsoleBuffer
 from cultagent.servers.install import ensure_forge_launch_files
-from cultagent.servers.java import (
-    detect_java,
-    java_requirement_message,
-    required_java_major,
-)
+from cultagent.servers.java import JavaRuntime, choose_java
 from cultagent.servers.models import ServerRecord, ServerState, ServerStatus
 
 logger = logging.getLogger("cultagent.servers.process")
@@ -115,6 +111,7 @@ class ManagedProcess:
         self.exit_code: int | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self.intentional_stop = False
+        self.java: JavaRuntime | None = None  # Java of the last start
         # Lifecycle hook (ServerManager.subscribe); called once per process exit.
         self.on_exit = on_exit
 
@@ -149,22 +146,12 @@ class ManagedProcess:
         if self.is_running():
             raise RuntimeError("server already running")
 
-        preferred = java_path or self.record.java_path or None
-        min_major = required_java_major(self.record.minecraft_version)
-        runtime = detect_java(preferred, min_major=min_major)
-        if runtime is None:
-            fallback = detect_java(preferred)
-            if fallback is not None:
-                raise RuntimeError(java_requirement_message(
-                    minecraft_version=self.record.minecraft_version,
-                    found=fallback,
-                ))
-            raise RuntimeError(
-                java_requirement_message(
-                    minecraft_version=self.record.minecraft_version,
-                    found=None,
-                )
-            )
+        # java_path is the agent default; the server's own choice wins over it.
+        try:
+            runtime, _source = choose_java(self.record.java_path, java_path, self.record.minecraft_version)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from None
+        self.java = runtime
 
         cmd = build_execution_command(
             self.record,

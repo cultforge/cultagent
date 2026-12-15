@@ -7,6 +7,7 @@
 - The agent updates itself. About 30 s after start and then every `updates.check_interval_hours` (default 6) it reads the release feed, downloads the new binary, checks its SHA-256 and its `--version`, and swaps it in with a backup (`cf-agent.bak`). It never stops a running or setting-up server: the update waits ("update pending: waiting for <server> to stop") and retries every 5 minutes. A failed swap restores the backup. Turn it off with `updates.auto_update: false` (also in Advanced settings). Builds run from source never self-update.
 - Guild build data packs install into the world's `datapacks/` folder. A data pack that an older manifest listed as a mod (`mods/X.zip.jar`, a `.zip` in `mods/`, or a data-pack-only file) goes to `datapacks/` with a warning.
 - Game events carry `occurred_at` and `minecraft_uuid`; the guild roster carries playtime; live rows carry game mode and dimension when the bridge mod runs.
+- Java picker: each server's Advanced tab and the agent's Default Java list every installed Java (`GET /v1/java`) next to Automatic and a custom path, and show which Java a running server uses and which the next start will use. A server's own Java is now used as chosen (before, a newer installed Java always won) and one too old for the server's Minecraft version, or a file that is not Java, is refused when saved. The default applies without an agent restart, from each server's next start. `cf-agent java --list` and `cf-agent java --set SERVER PATH|auto` do the same from the command line.
 
 ### Fixed
 

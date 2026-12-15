@@ -112,6 +112,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("PUT", f"{_S}/settings"): OWNER,
     ("GET", "/v1/agent/settings"): OWNER,
     ("PUT", "/v1/agent/settings"): LOCAL_ONLY,
+    ("GET", "/v1/java"): OPERATOR,
     ("GET", f"{_S}/files"): OPERATOR,
     ("GET", f"{_S}/files/content"): OWNER,
     ("PUT", f"{_S}/files/content"): OWNER,

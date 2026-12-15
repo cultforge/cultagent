@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from cultagent.servers.java import check_java, required_java_major
 from cultagent.servers.models import ServerRecord
 from cultagent.settings import AgentConfig
 
@@ -31,7 +32,7 @@ AGENT_SPECS: list[Spec] = [
           danger="The panel moves to the new port after the agent restarts. Update any bookmark or launcher setting that points at the old port."),
     _spec("logging.level", "Panel", "Log level", "How much the agent writes to its log file. DEBUG is noisy; use it only while chasing a problem.", "choice", choices=["DEBUG", "INFO", "WARNING", "ERROR"]),
     _spec("local.auto_start_servers", "Servers", "Start servers with the agent", "Starts every server marked 'Start with the agent' when CultAgent starts.", "bool", restart=True),
-    _spec("servers.java_path", "Servers", "Default Java", "Path to java (java.exe on Windows) used when a server has no Java of its own. Empty means auto-detect.", "path", restart=True, placeholder="auto-detect"),
+    _spec("servers.java_path", "Servers", "Default Java", "Java used by servers that have no Java of their own, when it is new enough for them. Automatic picks the newest installed Java each server can run on.", "java", placeholder="automatic"),
     _spec("cloud.poll_interval_seconds", "Cloud sync", "Command poll interval", "Seconds between checks for commands from CultForge when the realtime link is off.", "int", min=5, max=3600, restart=True),
     _spec("cloud.telemetry_interval_seconds", "Cloud sync", "Telemetry interval", "Seconds between status and metrics reports to CultForge.", "int", min=5, max=3600, restart=True),
     _spec("cloud.live_share_interval_seconds", "Cloud sync", "Live share interval", "Seconds between live player and console updates shared with CultForge (3 to 10).", "int", min=3, max=10, restart=True),
@@ -59,7 +60,7 @@ SERVER_SPECS: list[Spec] = [
     _spec("stop_command", "Lifecycle", "Stop command", "Console command sent to stop the server cleanly.", "str", maxlength=100,
           danger="If the server does not understand this command it is killed after the stop timeout, which can lose unsaved world data."),
     _spec("shutdown_timeout_seconds", "Lifecycle", "Stop timeout", "Seconds to wait for a clean stop before the process is killed.", "int", min=5, max=900),
-    _spec("java_path", "Java", "Java for this server", "Path to java for this server only. Empty uses the agent default.", "path", placeholder="agent default"),
+    _spec("java_path", "Java", "Java for this server", "Java that runs this server. Automatic uses the agent default if it is new enough, otherwise the newest Java that fits this Minecraft version.", "java", placeholder="automatic"),
 ]
 
 
@@ -107,9 +108,16 @@ def coerce(spec: Spec, value: Any) -> Any:
         if text not in spec["choices"]:
             raise ValueError(f"{label}: must be one of {', '.join(spec['choices'])}")
         return text
-    if kind == "path":
+    if kind == "java" and text.lower() == "auto":
+        return ""
+    if kind in {"path", "java"}:
         if text and not Path(text).expanduser().is_file():
             raise ValueError(f"{label}: no file at {text}")
+        if kind == "java" and text:
+            try:
+                check_java(text)
+            except ValueError as exc:
+                raise ValueError(f"{label}: {exc}") from None
         return text
     if len(text) > int(spec.get("maxlength") or 500):
         raise ValueError(f"{label}: too long")
@@ -213,4 +221,9 @@ def apply_server_settings(record: ServerRecord, changes: dict[str, Any]) -> tupl
         if spec is None:
             raise ValueError(f"unknown or read-only setting: {key}")
         clean[key] = coerce(spec, value)
+    if clean.get("java_path"):
+        try:
+            check_java(clean["java_path"], required_java_major(record.minecraft_version), record.minecraft_version)
+        except ValueError as exc:
+            raise ValueError(f"Java for this server: {exc}") from None
     return record.model_copy(update=clean), sorted(clean)

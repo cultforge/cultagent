@@ -28,6 +28,7 @@ from cultagent.servers.install import (
     download_server_jar,
     jar_present,
 )
+from cultagent.servers.java import JavaRuntime
 from cultagent.servers.models import ServerRecord, ServerState, ServerStatus
 from cultagent.servers.process import ManagedProcess
 
@@ -339,7 +340,6 @@ class ServerManager:
             loader=loader or "vanilla",
             port=port,
             jvm_args=jvm_args,
-            java_path=self.default_java_path,
         )
         bootstrap_server_dir(record)
         if download_jar:
@@ -505,6 +505,11 @@ class ServerManager:
         status = self._proc(record).status()
         status.setup = self.setup_state(server_id)
         return status
+
+    def running_java(self, server_id: str) -> JavaRuntime | None:
+        """The Java a running server was started with."""
+        proc = self._processes.get(server_id)
+        return proc.java if proc is not None and proc.is_running() else None
 
     async def start(self, server_id: str) -> dict[str, Any]:
         self.ensure_not_setting_up(server_id)

@@ -1148,6 +1148,8 @@ def print_java(info: dict[str, Any]) -> None:
     rows.add_column()
     rows.add_row("path", Text(str(info.get("path") or ""), style="cyan"))
     rows.add_row("version", str(info.get("version") or "?"))
+    if info.get("vendor"):
+        rows.add_row("vendor", str(info["vendor"]))
     console.print(Panel(rows, title="[bold]Java[/bold]", border_style="cyan", padding=(1, 2)))
 
 

@@ -1931,11 +1931,37 @@ def playit_logs_cmd(
 @app.command("java")
 def java_cmd(
     path: Optional[str] = typer.Option(None, "--path", help="Preferred java binary"),
+    list_all: bool = typer.Option(False, "--list", help="List every installed Java"),
+    set_java: tuple[str, str] | None = typer.Option(None, "--set", help="SERVER PATH|auto: Java that runs a server (from its next start)"),
     dump_json: Optional[Path] = _dump_opt(),
 ) -> None:
-    """Detect a usable Java runtime."""
-    from cultagent.servers.java import detect_java
+    """Detect a usable Java runtime, list them all, or choose one for a server."""
+    from cultagent.servers.java import detect_java, list_java_runtimes
 
+    if list_all:
+        with spinner("Detecting Java…"):
+            runtimes = [r.as_dict() for r in list_java_runtimes([path or ""])]
+        _emit({"runtimes": runtimes}, dump_json=dump_json, printer=lambda d: [print_java(r) for r in d["runtimes"]])
+        return
+    if set_java:
+        from cultagent.config.advanced import apply_server_settings
+
+        async def _set() -> None:
+            agent = create_app()
+            record = await agent.servers.get(set_java[0])
+            if record is None:
+                rprint(f"[red]Unknown server: {set_java[0]}[/red]")
+                raise typer.Exit(code=1)
+            try:
+                record, _ = apply_server_settings(record, {"java_path": set_java[1]})
+            except ValueError as exc:
+                rprint(f"[red]{exc}[/red]")
+                raise typer.Exit(code=1) from None
+            await agent.servers.update_record(record)
+            rprint(f"Java for {record.server_id}: {record.java_path or 'automatic'} (applies from the next start)")
+
+        asyncio.run(_set())
+        return
     with spinner("Detecting Java…"):
         runtime = detect_java(path)
     if runtime is None:

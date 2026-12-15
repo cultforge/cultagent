@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from cultagent.servers.java import (
     parse_java_major,
     required_java_major,
@@ -102,3 +104,41 @@ def test_build_execution_command_expands_forge_args_on_java8(tmp_path: Path) -> 
     assert "-Xmx4G" in cmd
     assert "cpw.mods.bootstraplauncher.BootstrapLauncher" in cmd
     assert "@user_jvm_args.txt" not in cmd
+
+
+def test_list_java_runtimes_dedupes_and_sorts(fake_javas) -> None:
+    from cultagent.servers.java import list_java_runtimes
+
+    j17 = fake_javas("jdk-17", "17.0.12")
+    j21 = fake_javas("jdk-21", "21.0.5")
+    not_java = fake_javas("tool", None)
+    fake_javas("javapath", "17.0.12")  # a copy of jdk-17 (Oracle javapath)
+    same_17 = str(Path(j17).parent / ".." / "bin" / "java.exe")
+    runtimes = list_java_runtimes([same_17, not_java])
+    assert [r.major for r in runtimes] == [21, 17]
+    assert runtimes[0].path == str(Path(j21).resolve()) and runtimes[0].vendor == "Temurin"
+    list_java_runtimes()
+    assert len(fake_javas.calls) == 4  # probes are cached
+
+
+def test_choose_java(fake_javas) -> None:
+    from cultagent.servers.java import choose_java
+
+    j17 = fake_javas("jdk-17", "17.0.12")
+    j21 = fake_javas("jdk-21", "21.0.5")
+    j8 = fake_javas("jre-8", "1.8.0_402")
+    tool = fake_javas("tool", None)
+    # The server's own choice wins even when a newer Java is installed.
+    runtime, source = choose_java(j17, "", "1.20.1")
+    assert (runtime.major, source) == (17, "server")
+    with pytest.raises(ValueError, match="requires Java 21"):
+        choose_java(j17, "", "1.21.4")
+    with pytest.raises(ValueError, match="not a working Java"):
+        choose_java(tool, "", "1.20.1")
+    # The agent default is used when new enough, else the newest Java that fits.
+    assert choose_java("", j17, "1.20.1")[1] == "default"
+    runtime, source = choose_java("", j8, "1.20.1")
+    assert (runtime.major, source) == (21, "auto")
+    # A server that copied the agent default (pre-0.2.7) still follows it.
+    assert choose_java(j8, j8, "1.20.1")[1] == "auto"
+    assert choose_java("", "", "1.16.5")[0].path == str(Path(j21).resolve())

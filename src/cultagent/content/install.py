@@ -132,8 +132,12 @@ def resolve_entry_path(entry: dict[str, Any], server_root: Path | None = None) -
 
     # Remap legacy / mistaken server-root datapacks/… → world/datapacks/…
     lower = rel.lower()
-    if lower.startswith("datapacks/") or kind in {"datapack", "datapacks", "data_pack"}:
+    if lower.startswith("datapacks/") or kind in {"datapack", "datapacks", "data_pack"} or (
+        is_misfiled_datapack(entry)
+    ):
         name = Path(rel).name
+        if name.lower().endswith(".zip.jar"):
+            name = name[:-4]
         if server_root is not None:
             level = read_level_name(server_root)
             return f"{level}/datapacks/{name}"
@@ -484,12 +488,27 @@ async def _fetch(
     return out
 
 
+def is_misfiled_datapack(entry: dict[str, Any]) -> bool:
+    """A datapack listed as a mod: older manifests named Modrinth datapacks ``mods/X.zip.jar``.
+
+    Also a ``.zip`` under mods/, or a Modrinth version whose only loader is ``datapack``.
+    Mod loaders never load these from mods/; the world does from its datapacks folder.
+    """
+    path = str(entry.get("path") or "").replace("\\", "/").lower()
+    loaders = {str(x).lower() for x in entry.get("loaders") or []}
+    return (
+        path.endswith(".zip.jar")
+        or (path.startswith("mods/") and path.endswith(".zip"))
+        or loaders == {"datapack"}
+    )
+
+
 def _is_datapack_entry(entry: dict[str, Any]) -> bool:
     kind = str(entry.get("kind") or "").lower().replace(" ", "")
     if kind in {"datapack", "datapacks", "data_pack"}:
         return True
     path = str(entry.get("path") or "").replace("\\", "/").lower()
-    return path.startswith("datapacks/") or "/datapacks/" in path
+    return path.startswith("datapacks/") or "/datapacks/" in path or is_misfiled_datapack(entry)
 
 
 def _should_install_file(entry: dict[str, Any], *, server_side: bool = True) -> bool:
@@ -667,6 +686,11 @@ async def install_manifest(
                 continue
 
             rel = resolve_entry_path(entry, server_root)
+            if is_misfiled_datapack(entry) and "datapacks/" not in str(entry.get("path") or ""):
+                warnings.append(
+                    f"{_label(entry)} is a datapack listed as a mod ({entry.get('path')}): "
+                    f"installed into {rel}, not mods/"
+                )
             urls = [str(u) for u in (entry.get("urls") or [entry.get("url")]) if u]
             if not rel or not urls:
                 errors.append(f"{_label(entry)}: invalid file entry (no path or URL)")

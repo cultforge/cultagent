@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from cultagent.content.install import (
     datapack_dir,
     migrate_root_datapacks,
@@ -115,3 +117,44 @@ def test_expected_content_paths_uses_world_datapacks(tmp_path: Path) -> None:
     assert "world/datapacks/a.zip" in paths
     assert "mods/c.jar" in paths
     assert "mods/b.jar" not in paths
+
+
+def test_misfiled_datapacks_route_to_world_datapacks(tmp_path: Path) -> None:
+    (tmp_path / "server.properties").write_text("level-name=flat\n", encoding="utf-8")
+    assert resolve_entry_path({"path": "mods/Terralith.zip.jar", "kind": "mod"}, tmp_path) == (
+        "flat/datapacks/Terralith.zip"
+    )
+    assert resolve_entry_path(
+        {"path": "mods/towers.zip", "kind": "mod", "loaders": ["datapack"]}, tmp_path
+    ) == "flat/datapacks/towers.zip"
+    # A mod that also ships a datapack build stays a mod.
+    assert resolve_entry_path(
+        {"path": "mods/both.jar", "kind": "mod", "loaders": ["forge", "datapack"]}, tmp_path
+    ) == "mods/both.jar"
+
+
+async def test_install_manifest_puts_datapacks_in_new_world(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cultagent.content import install
+
+    async def fake_download(client: object, urls: list[str], dest: Path, **_: object) -> dict:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"x")
+        return {"path": str(dest)}
+
+    monkeypatch.setattr(install, "_download", fake_download)
+    manifest = {
+        "mode": "resolved",
+        "files": [
+            {"path": "mods/Terralith.zip.jar", "kind": "mod", "urls": ["https://x/Terralith.zip"]},
+            {"path": "datapacks/towers.zip", "kind": "datapack", "urls": ["https://x/towers.zip"]},
+            {"path": "mods/real.jar", "kind": "mod", "urls": ["https://x/real.jar"]},
+        ],
+    }
+    result = await install.install_manifest(manifest, tmp_path)  # no world yet
+    assert result["ok"], result
+    world = sorted(p.name for p in (tmp_path / "world" / "datapacks").iterdir())
+    assert world == ["Terralith.zip", "towers.zip"]
+    assert [p.name for p in (tmp_path / "mods").iterdir()] == ["real.jar"]
+    assert sum("datapack listed as a mod" in w for w in result["warnings"]) == 1

@@ -26,11 +26,21 @@ type CloudInfo = {
   transport?: { mode?: string; connected?: boolean; ws_path?: string };
 };
 
+type UpdateInfo = {
+  state?: string;
+  message?: string;
+  current?: string;
+  latest?: string | null;
+  auto?: boolean;
+  check_interval_hours?: number;
+  checked_at?: number;
+};
+
 const WORKERS = ["api", "auth", "guilds", "invite"] as const;
 
 export function CloudPage() {
   const { setFlash } = useOutletContext<ShellOutlet>();
-  const [status, setStatus] = useState<{ identity: Identity; cloud: CloudInfo } | null>(null);
+  const [status, setStatus] = useState<{ identity: Identity; cloud: CloudInfo; update: UpdateInfo } | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [services, setServices] = useState<Record<string, CloudServiceHealth> | null>(null);
   const [manifest, setManifest] = useState<CloudManifestResponse | null>(null);
@@ -45,7 +55,7 @@ export function CloudPage() {
     cultApi
       .status()
       .then((s) => {
-        setStatus({ identity: (s.identity as Identity) || {}, cloud: (s.cloud as CloudInfo) || {} });
+        setStatus({ identity: (s.identity as Identity) || {}, cloud: (s.cloud as CloudInfo) || {}, update: (s.update as UpdateInfo) || {} });
         setStatusError(null);
       })
       .catch((e) => setStatusError(humanizeError(e)));
@@ -74,6 +84,7 @@ export function CloudPage() {
     }
   }
 
+  const update = status?.update ?? {};
   const identity = status?.identity ?? {};
   const cloud = status?.cloud ?? {};
   const transport = cloud.transport || {};
@@ -191,17 +202,24 @@ export function CloudPage() {
 
         <Panel
           title="Agent updates"
-          meta="reads the cloud version feed; installs nothing"
+          meta={update.auto === false ? "automatic updates off" : `automatic, every ${update.check_interval_hours ?? 6} h`}
           actions={
             <Button gate="node.update.check" size="sm" loading={busy} onClick={runUpdateCheck}>
               Check for updates
             </Button>
           }
         >
-          {updateOut ? (
+          <KeyValues
+            className="mb-3"
+            rows={[
+              ["Version", update.current || "—"],
+              ["Latest", update.latest || "—"],
+              ["State", <span className={update.state === "failed" ? "text-bad" : update.state === "pending" ? "text-warn" : undefined}>{update.message || update.state || "—"}</span>],
+              ["Last check", update.checked_at ? new Date(update.checked_at * 1000).toLocaleString() : "—"],
+            ]}
+          />
+          {updateOut && (
             <pre className="m-0 max-h-[240px] overflow-auto whitespace-pre-wrap rounded-md border border-line bg-void p-3 font-mono text-[11.5px] text-fg-2">{updateOut}</pre>
-          ) : (
-            <p className="m-0 text-[12.5px] text-fg-3">Not checked yet.</p>
           )}
         </Panel>
       </div>

@@ -50,6 +50,13 @@ content:
 logging:
   level: "INFO"
   file: ""
+
+# Self-update (built cf-agent binaries only; source installs never update themselves).
+# Checks GitHub Releases at start and every check_interval_hours, verifies SHA-256, and
+# installs only while no server runs ("update pending: waiting for <server> to stop").
+updates:
+  auto_update: true
+  check_interval_hours: 6
 # Player automation for Forge 1.20.1 servers (docs/automation/). Servers opt in one by one
 # with `automation.configure enabled=true`; this section holds agent-wide defaults.
 automation:

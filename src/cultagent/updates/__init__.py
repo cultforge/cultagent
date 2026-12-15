@@ -96,6 +96,23 @@ def is_frozen_binary() -> bool:
 
 
 def current_executable() -> Path:
+    """The cf-agent binary on disk.
+
+    Nuitka onefile points ``sys.executable`` at its unpack dir; the real file is the
+    original argv[0] (kept by Nuitka on ``__compiled__``).
+    """
+    compiled = getattr(sys.modules.get("__main__"), "__compiled__", None)
+    argv0 = str(getattr(compiled, "original_argv0", None) or sys.argv[0] or "")
+    if argv0 and not argv0.endswith(".py"):
+        candidates = [Path(argv0)]
+        if os.name == "nt":
+            candidates.append(Path(argv0 + ".exe"))
+        found = shutil.which(argv0)
+        if found:
+            candidates.append(Path(found))
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate.resolve()
     return Path(sys.executable).resolve()
 
 
@@ -183,7 +200,8 @@ async def check_for_update(
                 continue
             response.raise_for_status()
             payload = response.json()
-            data = payload.get("data") if isinstance(payload, dict) else payload
+            # GitHub latest.json is flat; the cloud API wraps it in {"data": ...}.
+            data = payload.get("data", payload) if isinstance(payload, dict) else payload
             if not isinstance(data, dict):
                 last_err = "Unexpected version payload"
                 continue
@@ -229,153 +247,135 @@ async def check_for_update(
     return result
 
 
-async def apply_update(
-    *,
-    force: bool = False,
-    restart: bool = True,
-    timeout: float = 120.0,
-) -> dict[str, Any]:
-    """Download a verified binary from the update feed and replace this executable.
 
-    Only supported for frozen builds. Verifies SHA-256 when the feed provides one.
-    On Windows, schedules a short helper script to replace the running file.
+
+async def download_verified(check: dict[str, Any], dest: Path, *, timeout: float = 300.0) -> Path:
+    """Download the feed's binary to ``dest`` (via a temp file) and check its SHA-256.
+
+    Refuses feeds without a hash: an unverified binary is never installed.
     """
-    if not is_frozen_binary() and not force:
-        return {
-            "ok": False,
-            "error": (
-                "Self-update only applies to frozen cf-agent binaries. "
-                "Dev installs: pip install -U / git pull."
-            ),
-            "frozen": False,
-        }
-
-    check = await check_for_update(timeout=min(timeout, 30.0))
-    if not check.get("checked"):
-        return {"ok": False, "error": check.get("notes") or "update check failed", "check": check}
-    if not check.get("update_available") and not force:
-        return {
-            "ok": True,
-            "skipped": True,
-            "reason": "up_to_date",
-            "check": check,
-        }
-
-    filelink = check.get("filelink") or check.get("download")
-    if not filelink:
-        return {
-            "ok": False,
-            "error": "No download URL in latest.json for this platform",
-            "check": check,
-        }
-
+    url = check.get("filelink") or check.get("download")
     expected = _normalize_hash(check.get("hash") or check.get("sha256"))
-    target = current_executable()
-    suffix = ".exe" if platform.system() == "Windows" else ""
-    tmp_dir = Path(tempfile.mkdtemp(prefix="cf-agent-update-"))
-    download_path = tmp_dir / f"cf-agent-new{suffix}"
-
+    if not url:
+        raise RuntimeError("latest.json has no download link for this platform")
+    if not expected:
+        raise RuntimeError("latest.json has no sha256 for this platform; not installing")
+    if dest.is_file() and _sha256_file(dest) == expected:
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=dest.name + ".", suffix=".part", dir=dest.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         async with httpx.AsyncClient(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={"User-Agent": _USER_AGENT},
+            timeout=timeout, follow_redirects=True, headers={"User-Agent": _USER_AGENT}
         ) as client:
-            async with client.stream("GET", str(filelink)) as response:
+            async with client.stream("GET", str(url)) as response:
                 response.raise_for_status()
-                with download_path.open("wb") as fh:
+                with tmp.open("wb") as fh:  # noqa: ASYNC230
                     async for chunk in response.aiter_bytes():
                         fh.write(chunk)
-
-        digest = _sha256_file(download_path)
-        if expected and digest != expected:
-            download_path.unlink(missing_ok=True)
-            return {
-                "ok": False,
-                "error": f"SHA-256 mismatch (expected {expected}, got {digest})",
-                "check": check,
-            }
-
-        if platform.system() != "Windows":
-            download_path.chmod(download_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-        replaced = False
-        restart_scheduled = False
-        if platform.system() == "Windows":
-            # Running binary is locked — write beside it and schedule replace after exit.
-            sibling = target.with_name(target.name + ".new")
-            shutil.copy2(download_path, sibling)
-            bat = tmp_dir / "apply_update.bat"
-            bat.write_text(
-                "\r\n".join(
-                    [
-                        "@echo off",
-                        "timeout /t 2 /nobreak >nul",
-                        f'move /Y "{sibling}" "{target}"',
-                        (
-                            f'start "" "{target}"'
-                            if restart
-                            else "rem skip restart"
-                        ),
-                        f'rmdir /S /Q "{tmp_dir}"',
-                    ]
-                ),
-                encoding="utf-8",
-            )
-            subprocess.Popen(  # noqa: S603
-                ["cmd", "/c", str(bat)],
-                close_fds=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                | getattr(subprocess, "DETACHED_PROCESS", 0),
-            )
-            restart_scheduled = bool(restart)
-            replaced = True
-        else:
-            backup = target.with_suffix(target.suffix + ".bak")
-            try:
-                if backup.exists():
-                    backup.unlink()
-                shutil.move(str(target), str(backup))
-            except OSError:
-                backup = None  # type: ignore[assignment]
-            try:
-                shutil.copy2(download_path, target)
-                target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-                replaced = True
-            except OSError as exc:
-                if backup and backup.is_file():
-                    shutil.move(str(backup), str(target))
-                return {"ok": False, "error": f"replace failed: {exc}", "check": check}
-            if backup and backup.is_file():
-                try:
-                    backup.unlink()
-                except OSError:
-                    pass
-            if restart:
-                try:
-                    os.execv(str(target), [str(target), *sys.argv[1:]])
-                except OSError as exc:
-                    logger.warning("restart exec failed: %s", exc)
-                    restart_scheduled = False
-                else:
-                    restart_scheduled = True  # unreachable if exec succeeds
-
-        return {
-            "ok": True,
-            "replaced": replaced,
-            "path": str(target),
-            "version": check.get("latest"),
-            "sha256": digest,
-            "restart_scheduled": restart_scheduled,
-            "check": check,
-            "note": (
-                "Windows: new binary will replace after this process exits; "
-                "restart cf-agent if it does not auto-start."
-                if platform.system() == "Windows"
-                else None
-            ),
-        }
+        digest = _sha256_file(tmp)
+        if digest != expected:
+            raise RuntimeError(f"SHA-256 mismatch (expected {expected}, got {digest})")
+        os.replace(tmp, dest)
     finally:
-        if platform.system() != "Windows":
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp.unlink(missing_ok=True)
+    return dest
 
+
+def _child_env() -> dict[str, str]:
+    # Nuitka onefile bookkeeping of this process must not leak into the new binary.
+    return {k: v for k, v in os.environ.items() if not k.startswith("NUITKA_")}
+
+
+def binary_reports_version(path: Path, version: str) -> bool:
+    """True when ``path --version`` runs and prints ``version``."""
+    try:
+        out = subprocess.run(
+            [str(path), "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=_child_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and version.lstrip("v") in out.stdout.split()
+
+
+def swap_binary(
+    target: Path,
+    staged: Path,
+    version: str,
+    *,
+    verify: Any = binary_reports_version,
+) -> dict[str, Any]:
+    """Replace ``target`` with ``staged``, keeping ``<name>.bak``; roll back if it won't run.
+
+    Windows can't overwrite a running exe but can rename it, so the old binary is renamed
+    to the backup and the new one moved in. Elsewhere the backup is a copy and the new
+    file replaces the old one atomically.
+    """
+    new = target.with_name(f"{target.stem}.new{target.suffix}")
+    backup = target.with_name(f"{target.stem}.bak{target.suffix}")
+    shutil.copy2(staged, new)
+    if os.name != "nt":
+        new.chmod(new.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    if not verify(new, version):
+        new.unlink(missing_ok=True)
+        return {"ok": False, "error": f"the new binary did not report {version} on --version; kept the old one"}
+    backup.unlink(missing_ok=True)
+    if os.name == "nt":
+        os.replace(target, backup)
+    else:
+        shutil.copy2(target, backup)
+    try:
+        os.replace(new, target)
+        ok = verify(target, version)
+        error = "" if ok else f"{target.name} did not report {version} after the swap"
+    except OSError as exc:
+        ok, error = False, f"replace failed: {exc}"
+    if not ok:
+        new.unlink(missing_ok=True)
+        os.replace(backup, target)
+        return {"ok": False, "rolled_back": True, "error": error + "; restored the old binary"}
+    return {"ok": True, "path": str(target), "backup": str(backup), "version": version}
+
+
+def _systemd_restart_policy() -> str | None:
+    """``Restart=`` of the systemd unit running us, or None when not under systemd."""
+    if not os.environ.get("INVOCATION_ID"):
+        return None
+    try:
+        cgroup = Path("/proc/self/cgroup").read_text(encoding="utf-8")
+        unit = next(p for p in reversed(cgroup.strip().split("/")) if p.endswith(".service"))
+        cmd = ["systemctl", "show", "-p", "Restart", "--value", unit]
+        if "/user@" in cgroup:
+            cmd.insert(1, "--user")
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+        return out.stdout.strip() or None
+    except (OSError, StopIteration, subprocess.SubprocessError):
+        return None
+
+
+# systemd restarts a unit that exits non-zero under these policies.
+SYSTEMD_EXIT_CODE = 75
+
+
+def restart_self() -> None:
+    """Start the (updated) binary with this process's arguments. Call after the agent stopped.
+
+    Windows: launch it and return (the caller exits). systemd with Restart=always/on-failure:
+    exit non-zero so the unit restarts it. Otherwise (Linux, macOS): exec in place.
+    """
+    argv = [str(current_executable()), *sys.argv[1:]]
+    if os.name == "nt":
+        subprocess.Popen(argv, env=_child_env(), close_fds=True)
+        return
+    if _systemd_restart_policy() in {"always", "on-failure"}:
+        logger.info("Exiting with %s so systemd restarts the updated agent", SYSTEMD_EXIT_CODE)
+        sys.exit(SYSTEMD_EXIT_CODE)
+    os.execve(argv[0], argv, _child_env())

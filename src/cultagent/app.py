@@ -96,6 +96,11 @@ class CultAgentApp:
             audit=self.audit,
         )
 
+        from cultagent.updates.auto import AutoUpdater
+
+        self.updater = AutoUpdater(self)
+        # Set by the self-updater: `cf-agent run` starts the new binary after stop().
+        self.restart_requested = False
         self._running = False
         self._tasks: list[asyncio.Task[Any]] = []
 
@@ -134,6 +139,7 @@ class CultAgentApp:
                 "playit_has_secret": self.network.playit.has_secret(),
                 "playit_target": self.network.playit.target,
             },
+            "update": self.updater.status(),
             "sidecars": {
                 "clients": self.sidecars.list_clients(),
                 "chloe_role": "chloe",
@@ -223,6 +229,7 @@ class CultAgentApp:
         self._tasks.append(asyncio.create_task(self._crash_watch_loop()))
         self._tasks.append(asyncio.create_task(self._auto_start_servers()))
         self._tasks.append(asyncio.create_task(self._maybe_start_playit()))
+        self._tasks.append(asyncio.create_task(self.updater.run()))
 
         logger.info(
             "CultAgent started (node_id=%s, status=%s)",
@@ -394,6 +401,11 @@ class CultAgentApp:
             except Exception:  # noqa: BLE001
                 logger.exception("Crash watch error")
             await asyncio.sleep(15)
+
+    def request_restart(self) -> None:
+        """Stop the agent so `cf-agent run` can start the updated binary."""
+        self.restart_requested = True
+        self._running = False
 
     async def stop(self) -> None:
         self._running = False

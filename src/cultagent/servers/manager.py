@@ -556,6 +556,11 @@ class ServerManager:
         await self.stop(server_id)
         return await self.start(server_id)
 
+    def busy_server_ids(self) -> list[str]:
+        """Servers that are running or being set up: the agent must not stop for an update."""
+        running = [sid for sid in self._processes if self.is_process_running(sid)]
+        return sorted(set(running) | set(self._setup))
+
     def is_process_running(self, server_id: str) -> bool:
         proc = self._processes.get(server_id)
         return bool(proc is not None and proc.is_running())

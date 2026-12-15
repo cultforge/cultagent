@@ -76,6 +76,12 @@ class LoggingSection(BaseModel):
     file: str = ""
 
 
+class UpdatesSection(BaseModel):
+    # Built binaries only; running from source never self-updates.
+    auto_update: bool = True
+    check_interval_hours: float = Field(default=6.0, ge=0.25, le=168)
+
+
 class AgentConfig(BaseModel):
     agent: AgentSection = Field(default_factory=AgentSection)
     cloud: CloudSection = Field(default_factory=CloudSection)
@@ -85,6 +91,7 @@ class AgentConfig(BaseModel):
     content: ContentSection = Field(default_factory=ContentSection)
     logging: LoggingSection = Field(default_factory=LoggingSection)
     automation: AutomationSection = Field(default_factory=AutomationSection)
+    updates: UpdatesSection = Field(default_factory=UpdatesSection)
 
 
 class EnvOverrides(BaseSettings):

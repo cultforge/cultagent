@@ -38,6 +38,8 @@ AGENT_SPECS: list[Spec] = [
     _spec("cloud.realtime_enabled", "Cloud sync", "Realtime link", "Use the CultForge WebSocket when the cloud offers one; otherwise poll over HTTPS.", "bool", restart=True),
     _spec("cloud.control_plane_enabled", "Cloud sync", "Remote control from CultForge", "Lets CultForge send commands (start, stop, install) to this agent.", "bool", restart=True,
           danger="Turning this off stops all remote control from the website and the launcher's cloud features."),
+    _spec("updates.auto_update", "Updates", "Automatic updates", "Download new cf-agent releases from GitHub, check them, and install them while no server is running. The agent restarts itself.", "bool", restart=True),
+    _spec("updates.check_interval_hours", "Updates", "Update check interval", "Hours between update checks (the agent also checks shortly after it starts).", "float", min=0.25, max=168, restart=True),
     _spec("automation.enabled", "Automation", "Automation", "Agent-wide switch for player automation. Servers still opt in one by one.", "bool", restart=True),
     _spec("automation.planner.enabled", "Automation", "Mission planner", "Lets the planner offer missions to players on servers that use automation.", "bool", restart=True),
     _spec("automation.missions.max_active_per_player", "Automation", "Active missions per player", "Most missions one player can hold at once.", "int", min=0, max=50, restart=True),

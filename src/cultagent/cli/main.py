@@ -455,11 +455,13 @@ def run_cmd(
     ),
 ) -> None:
     """Run the agent in the foreground."""
+    started: list[Any] = []
 
     async def _run() -> None:
         from cultagent.cli.runtime_ui import RuntimeHUD, print_run_banner
 
         agent = create_app(str(config) if config else None, debug=debug)
+        started.append(agent)
         print_run_banner(agent, debug=debug)
         if debug:
             await agent.run_forever()
@@ -483,6 +485,11 @@ def run_cmd(
         asyncio.run(_run())
     except KeyboardInterrupt:
         rprint("\n[dim]Stopped.[/dim]")
+    if started and started[0].restart_requested:
+        from cultagent.updates import restart_self
+
+        rprint("[green]Restarting into the updated cf-agent…[/green]")
+        restart_self()
 
 
 @app.command("exec")

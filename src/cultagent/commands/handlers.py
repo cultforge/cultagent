@@ -1337,14 +1337,11 @@ async def node_update_check(ctx: CommandContext) -> dict[str, Any]:
 
 
 async def node_update_apply(ctx: CommandContext) -> dict[str, Any]:
+    """Install a newer verified binary now; waits (state "pending") while a server runs."""
     assert ctx.app is not None
-    from cultagent.updates import apply_update
-
     await ctx.app.audit.record(actor_id=ctx.actor_id, operation="node.update.apply")
-    return await apply_update(
-        force=bool(ctx.params.get("force", False)),
-        restart=ctx.params.get("restart", True) is not False,
-    )
+    result = await ctx.app.updater.run_once(restart=ctx.params.get("restart", True) is not False)
+    return {"ok": result["state"] not in {"failed", "source"}, **result}
 
 
 def register_all(registry: CommandRegistry) -> None:

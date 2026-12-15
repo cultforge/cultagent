@@ -93,6 +93,32 @@ class LiveSharePublisher:
         self.app = app
         self._last_post: dict[str, float] = {}
 
+    async def add_automation_state(self, server_id: str, players: list[dict[str, Any]]) -> None:
+        """Gamemode and dimension from the automation bridge (only when its mod runs on the server)."""
+        automation = getattr(self.app, "automation", None)
+        runtime = automation.runtimes.get(server_id) if automation is not None else None
+        if runtime is None or not players:
+            return
+        try:
+            rows = await runtime.store.read(
+                lambda conn: conn.execute(
+                    "SELECT player_uuid, gamemode, dim FROM player WHERE online=1"
+                ).fetchall()
+            )
+        except Exception:  # optional enrichment
+            logger.debug("automation player state unavailable for %s", server_id, exc_info=True)
+            return
+        by_uuid = {str(r["player_uuid"]).replace("-", "").lower(): r for r in rows}
+        for player in players:
+            row = by_uuid.get(str(player.get("minecraft_uuid") or "").replace("-", "").lower())
+            if row is None:
+                continue
+            # API limits: gamemode 32 chars, dimension 64.
+            if row["gamemode"] and "gamemode" not in player:
+                player["gamemode"] = str(row["gamemode"])[:32]
+            if row["dim"] and "dimension" not in player:
+                player["dimension"] = str(row["dim"])[:64]
+
     def _interval(self) -> float:
         return clamp_live_interval(
             getattr(self.app.config.cloud, "live_share_interval_seconds", 5)
@@ -156,6 +182,7 @@ class LiveSharePublisher:
 
             snap = tracker.snapshot(str(local_id))
             players = build_live_players_from_presence(snap)
+            await self.add_automation_state(str(local_id), players)
             events = tracker.peek_events(str(local_id), limit=20) if running else []
 
             facet = read_server_facet(rec.path if rec else None, record=rec)

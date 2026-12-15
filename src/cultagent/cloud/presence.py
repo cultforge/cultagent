@@ -85,6 +85,7 @@ class PresenceEvent:
             "event_type": self.event_type,
             "minecraft_name": self.minecraft_name,
             "at": self.at,
+            "occurred_at": self.at,  # the API reads occurred_at; "at" kept for older routes
         }
         if self.payload:
             body["payload"] = self.payload
@@ -104,6 +105,15 @@ class ServerPresence:
     dirty_roster: bool = False
     ticks_since_list: int = 0
 
+    def event_payload(self, event: PresenceEvent) -> dict[str, Any]:
+        body = event.to_api()
+        uuid = (self.online.get(event.minecraft_name) or {}).get("uuid") or self.uuid_hints.get(
+            event.minecraft_name
+        )
+        if uuid:
+            body["minecraft_uuid"] = uuid
+        return body
+
     def roster_payload(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for name, meta in sorted(self.online.items(), key=lambda x: x[0].lower()):
@@ -117,8 +127,15 @@ class ServerPresence:
                 row["minecraft_uuid"] = uuid
             if meta.get("joined_at"):
                 row["joined_at"] = meta["joined_at"]
-            if isinstance(meta.get("session_stats"), dict) and meta["session_stats"]:
-                row["session_stats"] = dict(meta["session_stats"])
+            stats = dict(meta.get("session_stats") or {})
+            if "playtime_seconds" not in stats:
+                from cultagent.cloud.live_share import _playtime_seconds
+
+                secs = _playtime_seconds(meta.get("joined_at"))
+                if secs >= 5:
+                    stats["playtime_seconds"] = secs
+            if stats:
+                row["session_stats"] = stats
             rows.append(row)
         return rows
 
@@ -310,14 +327,14 @@ class PresenceTracker:
         with self._lock:
             out: list[dict[str, Any]] = []
             while sp.pending_events and len(out) < limit:
-                out.append(sp.pending_events.popleft().to_api())
+                out.append(sp.event_payload(sp.pending_events.popleft()))
             return out
 
     def peek_events(self, server_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
         """Non-destructive view for live share (guild events drain owns the queue)."""
         sp = self.for_server(server_id)
         with self._lock:
-            return [ev.to_api() for ev in list(sp.pending_events)[:limit]]
+            return [sp.event_payload(ev) for ev in list(sp.pending_events)[:limit]]
 
     def snapshot(self, server_id: str) -> dict[str, Any]:
         sp = self.for_server(server_id)

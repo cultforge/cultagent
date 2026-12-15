@@ -245,3 +245,22 @@ async def test_presence_reads_console_for_bound_server_and_personal() -> None:
     assert tracker.snapshot("srv_g")["player_count"] == 1
     assert tracker.snapshot("srv_p")["player_count"] == 1
     client.replace_guild_players.assert_awaited_once()  # guild only
+
+
+async def test_live_rows_get_gamemode_and_dimension_from_automation() -> None:
+    rows = [{"player_uuid": "0123-abcd", "gamemode": "survival", "dim": "minecraft:the_nether"}]
+
+    async def read(fn: Any) -> Any:
+        return rows
+
+    app = MagicMock()
+    app.automation.runtimes = {"s1": MagicMock(store=MagicMock(read=read))}
+    players: list[dict[str, Any]] = [
+        {"minecraft_name": "Steve", "minecraft_uuid": "0123ABCD"},
+        {"minecraft_name": "Alex", "minecraft_uuid": "ffff"},
+    ]
+    await LiveSharePublisher(app).add_automation_state("s1", players)
+    assert players[0]["gamemode"] == "survival"
+    assert players[0]["dimension"] == "minecraft:the_nether"
+    assert "gamemode" not in players[1]
+    await LiveSharePublisher(app).add_automation_state("missing", players)  # no runtime: no-op

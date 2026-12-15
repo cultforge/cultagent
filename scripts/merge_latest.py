@@ -25,6 +25,8 @@ from pathlib import Path
 # Platforms agents know but CI may not build. Agents fall back from darwin-amd64 to
 # darwin-arm64, so without this stub an Intel Mac would install an arm64 binary.
 KNOWN_UNBUILT = ("darwin-amd64",)
+# The release may go out without macOS (its runner can be unavailable), never without these.
+REQUIRED = ("windows-amd64", "linux-amd64")
 
 
 def _sha256(path: Path) -> str:
@@ -83,6 +85,9 @@ def merge(artifacts: Path, out: Path, *, repo: str, tag: str | None) -> dict:
         sums.append(f"{digest}  {f.name}")
     sums.append(f"{_sha256(out / 'latest.json')}  latest.json")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
+    missing = [k for k in REQUIRED if not (platforms.get(k) or {}).get("filename")]
+    if missing:
+        raise SystemExit(f"No {', '.join(missing)} build: not publishing {tag}")
     return feed
 
 

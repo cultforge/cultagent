@@ -69,6 +69,16 @@ def test_merge_refuses_tag_mismatch_and_bad_hash(tmp_path: Path) -> None:
         merge_latest.merge(arts, tmp_path / "b", repo="r/r", tag="v0.2.4")
 
 
+def test_merge_needs_windows_and_linux_not_macos(tmp_path: Path) -> None:
+    arts = tmp_path / "artifacts"
+    _artifact(arts, "linux-amd64", b"linux")
+    with pytest.raises(SystemExit, match="windows-amd64"):
+        merge_latest.merge(arts, tmp_path / "a", repo="r/r", tag="v0.2.4")
+    _artifact(arts, "windows-amd64", b"win")
+    feed = merge_latest.merge(arts, tmp_path / "b", repo="r/r", tag="v0.2.4")
+    assert "darwin-arm64" not in feed["platforms"]
+
+
 def test_build_release_feed_has_no_flat_binary(tmp_path: Path, monkeypatch) -> None:
     spec = importlib.util.spec_from_file_location(
         "build_release", Path(__file__).resolve().parents[1] / "scripts" / "build_release.py"

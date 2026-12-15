@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.5
+
+### Fixed
+
+- Guild build dependencies install on the server. Server-side dependencies the build lacks are fetched from Modrinth for the build's loader and Minecraft version (with their own dependencies), a file marked client-only is still installed when a server mod needs it, and library mods (Fabric API, QFAPI/QSL, Cardinal Components) are no longer skipped as "platform".
+- Install failures say which mod needed what and why; one failed file no longer stops the rest. Downloads and Modrinth calls retry on rate limits, server errors and network drops (honouring Retry-After) and time out instead of hanging. A dependency already on disk under another file name is not downloaded again.
+- "Resource is busy" when pressing Play during setup: each server has a setup lock, a start during setup is refused with "still setting up: N% (stage)", the server jar is downloaded to a .part file and renamed when complete, and a jar Windows still holds is retried. Installing a build while the server runs is refused ("stop it before installing").
+- Minecraft 1.20.5+ uses Java 21 (it asked for 17 and the server failed to start), and 26.x uses Java 25.
+
+### Changed
+
+- `server.status` includes `setup`; a start refused during setup returns `setting_up`, `percent` and `stage`.
+- Releases publish once Windows and Linux are built; macOS is added when its build finishes.
+
 ## 0.2.4
 
 ### Added

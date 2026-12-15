@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.7
+
+### Added
+
+- The agent updates itself. About 30 s after start and then every `updates.check_interval_hours` (default 6) it reads the release feed, downloads the new binary, checks its SHA-256 and its `--version`, and swaps it in with a backup (`cf-agent.bak`). It never stops a running or setting-up server: the update waits ("update pending: waiting for <server> to stop") and retries every 5 minutes. A failed swap restores the backup. Turn it off with `updates.auto_update: false` (also in Advanced settings). Builds run from source never self-update.
+- Guild build data packs install into the world's `datapacks/` folder. A data pack that an older manifest listed as a mod (`mods/X.zip.jar`, a `.zip` in `mods/`, or a data-pack-only file) goes to `datapacks/` with a warning.
+- Game events carry `occurred_at` and `minecraft_uuid`; the guild roster carries playtime; live rows carry game mode and dimension when the bridge mod runs.
+
+### Fixed
+
+- `cf-agent update` read only wrapped feeds and ignored the GitHub `latest.json`, and in onefile builds it would have replaced the unpacked temporary copy instead of the real binary.
+- Tests no longer write to the real agent's log.
+
 ## 0.2.6
 
 ### Fixed

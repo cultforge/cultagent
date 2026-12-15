@@ -195,3 +195,53 @@ async def test_live_publisher_403_clear() -> None:
     pub = LiveSharePublisher(app)
     result = await pub.flush("cagt_x")
     assert result["errors"] == 1
+
+
+def test_local_id_for_binding_prefers_workload_over_metadata() -> None:
+    from cultagent.cloud.bindings import BindingCache
+
+    cache = BindingCache()
+    binding = {"workload_id": "awlk_1", "scope": "guild", "guild_server_id": "gms_1"}
+    # Bound after creation: the catalog doesn't know gms_1, the workload does.
+    assert cache.local_id_for_binding(binding, lambda _cloud: None) is None
+    cache.workload_local["awlk_1"] = "srv_9"
+    assert cache.local_id_for_binding(binding, lambda _cloud: None) == "srv_9"
+    assert cache.local_id_for_binding({**binding, "local_server_id": "srv_1"}) == "srv_1"
+    assert cache.local_id_for_binding({"scope": "personal", "personal_server_id": "ps_1"}, {"ps_1": "srv_p"}.get) == "srv_p"
+
+
+@pytest.mark.asyncio
+async def test_presence_reads_console_for_bound_server_and_personal() -> None:
+    from cultagent.cloud.bindings import BindingCache
+    from cultagent.cloud.control_plane import ControlPlane
+    from cultagent.cloud.presence import get_presence_tracker
+
+    cache = BindingCache()
+    cache.bindings = [
+        {"workload_id": "awlk_g", "scope": "guild", "guild_server_id": "gms_g", "is_primary": True},
+        {"workload_id": "awlk_p", "scope": "personal", "personal_server_id": "ps_p", "is_primary": True},
+    ]
+    cache.workload_local = {"awlk_g": "srv_g", "awlk_p": "srv_p"}
+    app = MagicMock()
+    app.bindings = cache
+    app.servers.resolve_local_id = MagicMock(return_value=None)  # metadata knows neither
+    app.servers.is_process_running = MagicMock(return_value=True)
+    lines = {
+        "srv_g": [{"text": "[Server thread/INFO]: Steve joined the game"}],
+        "srv_p": [{"text": "[Server thread/INFO]: Alex joined the game"}],
+    }
+    app.servers.console_read = AsyncMock(side_effect=lambda sid, **_: {"lines": lines.pop(sid, []), "seq": 1})
+    app.servers.console_execute = AsyncMock()
+    client = MagicMock()
+    client.replace_guild_players = AsyncMock()
+    client.append_guild_events = AsyncMock()
+    cp = ControlPlane.__new__(ControlPlane)
+    cp.app = app
+    cp.client = client
+
+    summary = await cp._sync_guild_presence("cagt_x")
+    tracker = get_presence_tracker()
+    assert summary["servers"] == 2
+    assert tracker.snapshot("srv_g")["player_count"] == 1
+    assert tracker.snapshot("srv_p")["player_count"] == 1
+    client.replace_guild_players.assert_awaited_once()  # guild only

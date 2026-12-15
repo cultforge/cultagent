@@ -28,6 +28,8 @@ class BindingCache:
     mode: str = "personal"
     refreshed_at: float | None = None
     node_id: str | None = None
+    # workload id -> local server id, from the poll's workloads (bindings don't carry it).
+    workload_local: dict[str, str] = field(default_factory=dict)
 
     def _unwrap_list(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
         data = payload.get("data")
@@ -162,6 +164,19 @@ class BindingCache:
             if sid == local or sid in clouds:
                 return local or sid
         return None
+
+    def local_id_for_binding(self, binding: dict[str, Any], resolve: Any = None) -> str | None:
+        """The local server a binding runs on: the binding, its workload, then ``resolve(cloud id)``.
+
+        A server bound after it was created has the cloud id only on the binding and workload,
+        not in its own metadata, so the workload's local id must come first."""
+        local = binding.get("local_server_id") or binding.get("resource_id")
+        if not local:
+            local = self.workload_local.get(str(binding.get("workload_id") or ""))
+        if not local and resolve is not None:
+            cloud = self.cloud_server_id(binding)
+            local = resolve(cloud) if cloud else None
+        return str(local) if local else None
 
     def cloud_server_id(self, binding: dict[str, Any]) -> str | None:
         scope = str(binding.get("scope") or "")

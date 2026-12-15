@@ -448,6 +448,8 @@ class ControlPlane:
                 continue
             local_id = item.get("local_server_id")
             workload_id = item.get("id")
+            if local_id and workload_id:
+                self.app.bindings.workload_local[str(workload_id)] = str(local_id)
             want = str(item.get("desired_state") or "stopped").lower()
             reported = "unknown"
             meta: dict[str, Any] = {}
@@ -691,13 +693,11 @@ class ControlPlane:
 
         for binding in self.app.bindings.active_bindings():
             scope = str(binding.get("scope") or self.app.bindings.mode)
-            if scope == "personal":
-                continue
             workload_id = binding.get("workload_id")
             cloud_id = self.app.bindings.cloud_server_id(binding)
             if not workload_id or not cloud_id:
                 continue
-            local_id = self.app.servers.resolve_local_id(str(cloud_id))
+            local_id = self.app.bindings.local_id_for_binding(binding, self.app.servers.resolve_local_id)
             if not local_id or not self.app.servers.is_process_running(local_id):
                 continue
 
@@ -731,6 +731,9 @@ class ControlPlane:
                         sp.console_seq = max(sp.console_seq, int(snap2["seq"]))
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("presence list failed %s: %s", local_id, exc)
+
+            if scope == "personal":
+                continue  # roster/event routes are guild-only; the live share carries personal players
 
             roster = tracker.snapshot(local_id)
             try:

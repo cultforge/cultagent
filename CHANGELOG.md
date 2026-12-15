@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+### Fixed
+
+- Player tracking: the launcher showed 0 players on agent-hosted servers. The agent only read a server's console for players when the server's own metadata named its guild server, so a server bound after it was created (the usual case) was never read and every live share said 0 players. Players are now tracked for every primary-bound server, found through its workload, and personal servers are tracked too (before, only guild servers were).
+
 ## 0.2.5
 
 ### Fixed

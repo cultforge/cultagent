@@ -127,13 +127,7 @@ class LiveSharePublisher:
             scope = str(binding.get("scope") or "guild")
             guild_server_id = binding.get("guild_server_id") or binding.get("server_id")
             personal_server_id = binding.get("personal_server_id")
-            local_id = (
-                binding.get("local_server_id")
-                or binding.get("resource_id")
-                or self.app.bindings.local_server_id_for(
-                    str(personal_server_id or guild_server_id or "")
-                )
-            )
+            local_id = self.app.bindings.local_id_for_binding(binding, self.app.servers.resolve_local_id)
             if not workload_id or not local_id:
                 summary["skipped"] = int(summary["skipped"]) + 1
                 continue

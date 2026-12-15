@@ -85,7 +85,7 @@ async def _wait_for(predicate, timeout: float = 10.0) -> None:
 
 
 async def test_lifecycle_events_and_env_providers(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("cultagent.servers.process.detect_java", _fake_java)
+    monkeypatch.setattr("cultagent.servers.process.choose_java", _fake_java)
     mgr = await _manager_with_child(tmp_path)
     events: list[LifecycleEvent] = []
     unsubscribe = mgr.subscribe(events.append)
@@ -110,7 +110,7 @@ async def test_lifecycle_events_and_env_providers(tmp_path: Path, monkeypatch) -
 
 
 async def test_no_providers_means_inherited_env(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("cultagent.servers.process.detect_java", _fake_java)
+    monkeypatch.setattr("cultagent.servers.process.choose_java", _fake_java)
     monkeypatch.delenv("CULTBRIDGE_ENDPOINT_FILE", raising=False)
     mgr = await _manager_with_child(tmp_path)
     await mgr.start("srv_child")
@@ -120,7 +120,7 @@ async def test_no_providers_means_inherited_env(tmp_path: Path, monkeypatch) -> 
 
 
 async def test_crash_exit_reported_and_failing_provider_ignored(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr("cultagent.servers.process.detect_java", _fake_java)
+    monkeypatch.setattr("cultagent.servers.process.choose_java", _fake_java)
     mgr = await _manager_with_child(tmp_path)
     record = await mgr.get("srv_child")
     (Path(record.path) / "child.py").write_text(
@@ -152,7 +152,7 @@ def _lines(console) -> list[str]:
 def _fake_java(*_a, **_k):
     from cultagent.servers.java import JavaRuntime
 
-    return JavaRuntime(path=sys.executable, version="17.0.12")
+    return JavaRuntime(path=sys.executable, version="17.0.12"), "auto"
 
 
 # --- P0.5 keep set ----------------------------------------------------------------------

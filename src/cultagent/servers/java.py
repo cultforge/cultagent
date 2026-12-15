@@ -7,22 +7,42 @@ import os
 import re
 import shutil
 import subprocess
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger("cultagent.servers.java")
 
 _VERSION_RE = re.compile(r'version "(?P<ver>[^"]+)"')
+# (text in `java -version` output, vendor shown in the panel); first match wins.
+_VENDORS = (
+    ("Temurin", "Temurin"),
+    ("Microsoft", "Microsoft"),
+    ("Zulu", "Zulu"),
+    ("Corretto", "Corretto"),
+    ("GraalVM", "GraalVM"),
+    ("BellSoft", "Liberica"),
+    ("Java(TM)", "Oracle"),
+    ("OpenJDK", "OpenJDK"),
+)
+_PROBE_TTL = 60.0
+_probe_cache: dict[str, tuple[float, JavaRuntime | None]] = {}
 
 
 @dataclass(frozen=True)
 class JavaRuntime:
     path: str
     version: str | None = None
+    vendor: str | None = None
 
     @property
     def major(self) -> int | None:
         return parse_java_major(self.version)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"path": self.path, "version": self.version, "major": self.major, "vendor": self.vendor}
 
 
 def parse_java_major(version: str | None) -> int | None:
@@ -101,7 +121,19 @@ def _probe(path: str) -> JavaRuntime | None:
     blob = (completed.stderr or "") + (completed.stdout or "")
     match = _VERSION_RE.search(blob)
     version = match.group("ver") if match else None
-    return JavaRuntime(path=path, version=version)
+    vendor = next((name for key, name in _VENDORS if key in blob), None)
+    return JavaRuntime(path=path, version=version, vendor=vendor)
+
+
+def probe_java(path: str) -> JavaRuntime | None:
+    """`java -version` for one path, cached for a minute (the panel lists every runtime often)."""
+    key = os.path.normcase(os.path.abspath(path))
+    hit = _probe_cache.get(key)
+    if hit is not None and time.monotonic() - hit[0] < _PROBE_TTL:
+        return hit[1]
+    runtime = _probe(path) if Path(path).is_file() or shutil.which(path) else None
+    _probe_cache[key] = (time.monotonic(), runtime)
+    return runtime
 
 
 def _java_candidate_paths() -> list[str]:
@@ -110,10 +142,6 @@ def _java_candidate_paths() -> list[str]:
     if java_home:
         bin_name = "java.exe" if os.name == "nt" else "java"
         candidates.append(str(Path(java_home) / "bin" / bin_name))
-
-    which = shutil.which("java")
-    if which:
-        candidates.append(which)
 
     search_roots: list[Path] = []
     if os.name == "nt":
@@ -144,7 +172,74 @@ def _java_candidate_paths() -> list[str]:
             for java_bin in base.glob(pattern):
                 candidates.append(str(java_bin))
 
+    # PATH last: on Windows it is often a copy of an installed JDK (Oracle javapath).
+    which = shutil.which("java")
+    if which:
+        candidates.append(which)
     return candidates
+
+
+def list_java_runtimes(extra: Iterable[str] = ()) -> list[JavaRuntime]:
+    """Every working Java found (``extra`` paths first, then JAVA_HOME, install dirs, PATH).
+
+    Deduped by resolved path and by version + vendor (PATH entries are often links to, or
+    copies of, an installed JDK), newest first.
+    """
+    seen: set[object] = set()
+    runtimes: list[JavaRuntime] = []
+    for candidate in [*extra, *_java_candidate_paths()]:
+        candidate = candidate.strip()
+        if not candidate:
+            continue
+        if Path(candidate).is_file():
+            candidate = os.path.realpath(candidate)
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key in seen:
+            continue
+        seen.add(key)
+        runtime = probe_java(candidate)
+        if runtime is not None and runtime.major is not None and (runtime.version, runtime.vendor) not in seen:
+            seen.add((runtime.version, runtime.vendor))
+            runtimes.append(runtime)
+    runtimes.sort(key=lambda r: r.major or 0, reverse=True)
+    return runtimes
+
+
+def check_java(path: str, need: int | None = None, minecraft_version: str | None = None) -> JavaRuntime:
+    """Probe a chosen java; ValueError if it is not Java or older than ``need``."""
+    runtime = probe_java(path)
+    if runtime is None or runtime.major is None:
+        raise ValueError(f"{path} is not a working Java (`java -version` failed)")
+    if need is not None and runtime.major < need:
+        raise ValueError(java_requirement_message(minecraft_version=minecraft_version, found=runtime))
+    return runtime
+
+
+def choose_java(
+    server_java: str | None,
+    default_java: str | None,
+    minecraft_version: str | None,
+) -> tuple[JavaRuntime, str]:
+    """The Java a server starts with and where it came from: "server", "default" or "auto".
+
+    A server's own Java is used as chosen and refused when too old. The agent default is used
+    when it is new enough for this server; otherwise the newest installed Java that fits.
+    Raises ValueError with a readable message.
+    """
+    need = required_java_major(minecraft_version)
+    server_java = (server_java or "").strip()
+    default_java = (default_java or "").strip()
+    # Servers created before 0.2.7 copied the agent default into java_path: that still follows the default.
+    if server_java and os.path.normcase(server_java) != os.path.normcase(default_java):
+        return check_java(server_java, need, minecraft_version), "server"
+    if default_java:
+        runtime = probe_java(default_java)
+        if runtime is not None and (runtime.major or 0) >= need:
+            return runtime, "default"
+    runtime = detect_java(min_major=need)
+    if runtime is None:
+        raise ValueError(java_requirement_message(minecraft_version=minecraft_version, found=detect_java()))
+    return runtime, "auto"
 
 
 def detect_java(
@@ -157,29 +252,11 @@ def detect_java(
     Scans explicit path, JAVA_HOME, PATH, and common install locations, then
     returns the highest major version found (optionally filtered by ``min_major``).
     """
-    candidates: list[str] = []
-    if preferred and preferred.strip():
-        candidates.append(preferred.strip())
-    candidates.extend(_java_candidate_paths())
-
-    seen: set[str] = set()
-    runtimes: list[JavaRuntime] = []
-    for candidate in candidates:
-        key = os.path.normcase(os.path.abspath(candidate))
-        if key in seen:
-            continue
-        seen.add(key)
-        if not Path(candidate).is_file() and shutil.which(candidate) is None:
-            continue
-        runtime = _probe(candidate)
-        if runtime is not None:
-            runtimes.append(runtime)
-
+    runtimes = list_java_runtimes([preferred or ""])
     if not runtimes:
         logger.warning("No Java runtime detected")
         return None
 
-    runtimes.sort(key=lambda r: r.major or 0, reverse=True)
     chosen = runtimes[0]
     if min_major is not None:
         for runtime in runtimes:

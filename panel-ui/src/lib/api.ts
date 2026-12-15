@@ -665,7 +665,7 @@ export type SettingSpec = {
   group: string;
   label: string;
   help: string;
-  type: "bool" | "int" | "float" | "str" | "choice" | "path";
+  type: "bool" | "int" | "float" | "str" | "choice" | "path" | "java";
   default: unknown;
   min?: number;
   max?: number;
@@ -683,6 +683,19 @@ export const settingsApi = {
   saveAgent: (values: SettingValues) => api<SettingsPayload>("/v1/agent/settings", post({ values }, "PUT")),
   server: (id: string) => api<SettingsPayload>(`/v1/servers/${encodeURIComponent(id)}/settings`),
   saveServer: (id: string, values: SettingValues) => api<SettingsPayload>(`/v1/servers/${encodeURIComponent(id)}/settings`, post({ values }, "PUT")),
+};
+
+export type JavaRuntime = { path: string; version: string | null; major: number | null; vendor: string | null };
+export type JavaChoice = { java: JavaRuntime | null; source: "server" | "default" | "auto" | null; error: string | null };
+export type JavaInfo = {
+  ok: boolean;
+  runtimes: JavaRuntime[];
+  default: string;
+  server?: { server_id: string; java_path: string; required_major: number; auto: JavaChoice; next_start: JavaChoice; running: JavaRuntime | null };
+};
+
+export const javaApi = {
+  list: (serverId?: string) => api<JavaInfo>(`/v1/java${serverId ? `?server_id=${encodeURIComponent(serverId)}` : ""}`),
 };
 
 /* -------------------------------------------------------------- playit claim */

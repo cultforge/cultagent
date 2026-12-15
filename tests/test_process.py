@@ -65,18 +65,16 @@ async def test_managed_process_python_echo(tmp_path: Path) -> None:
     proc = ManagedProcess(record)
 
     # Bypass Java detection by providing a fake start that uses execution_command only.
-    # build_execution_command won't call detect_java if we patch start's java resolve —
-    # ManagedProcess.start always calls detect_java. Use a monkeypatch.
     from cultagent.servers import process as process_mod
 
-    original = process_mod.detect_java
+    original = process_mod.choose_java
 
     class FakeJava:
         path = sys.executable
         version = "test"
         major = 17
 
-    process_mod.detect_java = lambda preferred=None, min_major=None: FakeJava()  # type: ignore[assignment]
+    process_mod.choose_java = lambda *_a: (FakeJava(), "auto")  # type: ignore[assignment]
     try:
         # Force command to python script (execution_command already set).
         # build_execution_command will try to replace java — our command starts with python path.
@@ -95,7 +93,7 @@ async def test_managed_process_python_echo(tmp_path: Path) -> None:
         assert stopped.state == ServerState.STOPPED
         assert not proc.is_running()
     finally:
-        process_mod.detect_java = original  # type: ignore[assignment]
+        process_mod.choose_java = original  # type: ignore[assignment]
         if proc.is_running():
             await proc.stop()
 

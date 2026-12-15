@@ -8,6 +8,7 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 import type { SettingSpec, SettingValues } from "../lib/api";
 import { cn } from "../lib/cn";
 import { useBlock } from "../lib/remote";
+import { JavaPicker } from "./JavaPicker";
 import { Callout, SaveBar, Select, SettingsSection, Switch, TextInput } from "./kit";
 
 type Draft = Record<string, unknown>;
@@ -73,7 +74,7 @@ function SettingRow({ spec, children, error, canReset, onReset, changed }: { spe
   );
 }
 
-export function SettingsForm({ specs, values, onSave, intro, gate }: { specs: SettingSpec[]; values: SettingValues; onSave: (changes: SettingValues) => Promise<void>; intro?: Record<string, ReactNode>; gate?: string }) {
+export function SettingsForm({ specs, values, onSave, intro, gate, serverId }: { specs: SettingSpec[]; values: SettingValues; onSave: (changes: SettingValues) => Promise<void>; intro?: Record<string, ReactNode>; gate?: string; serverId?: string }) {
   const readOnly = useBlock(gate);
   const [draft, setDraft] = useState<Draft>(values);
   const [saving, setSaving] = useState(false);
@@ -130,6 +131,8 @@ export function SettingsForm({ specs, values, onSave, intro, gate }: { specs: Se
                     ))}
                   </Select>
                 );
+              } else if (s.type === "java") {
+                input = <JavaPicker label={label} value={String(v ?? "")} saved={values[s.key]} serverId={serverId} invalid={Boolean(p.error)} onChange={(val) => set(s.key, val)} />;
               } else {
                 input = (
                   <TextInput

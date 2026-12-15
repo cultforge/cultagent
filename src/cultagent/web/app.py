@@ -1166,7 +1166,43 @@ def create_web_app(agent: CultAgentApp):
             operation="agent.settings.update",
             extra={"keys": result["saved"]},
         )
-        return JSONResponse({**agent_settings_payload(load_config(path), path), **result})
+        config = load_config(path)
+        if "servers.java_path" in result["saved"]:  # applies from each server's next start
+            agent.config.servers.java_path = agent.servers.default_java_path = config.servers.java_path
+        return JSONResponse({**agent_settings_payload(config, path), **result})
+
+    async def api_java(request: Request) -> JSONResponse:
+        """Installed Java runtimes and the agent default; with ?server_id= what that server starts with."""
+        from cultagent.servers.java import choose_java, list_java_runtimes, required_java_major
+
+        default = agent.servers.default_java_path
+        sid = request.query_params.get("server_id")
+        record = await agent.servers.get(sid) if sid else None
+        if sid and record is None:
+            return JSONResponse({"ok": False, "error": "unknown server"}, status_code=404)
+        extra = [default, record.java_path if record else ""]
+        runtimes = await asyncio.to_thread(list_java_runtimes, extra)
+        body: dict[str, Any] = {"ok": True, "runtimes": [r.as_dict() for r in runtimes], "default": default}
+        if record is None:
+            return JSONResponse(body)
+
+        def resolve(server_java: str) -> dict[str, Any]:
+            try:
+                runtime, source = choose_java(server_java, default, record.minecraft_version)
+            except ValueError as exc:
+                return {"java": None, "source": None, "error": str(exc)}
+            return {"java": runtime.as_dict(), "source": source, "error": None}
+
+        running = agent.servers.running_java(record.server_id)
+        body["server"] = {
+            "server_id": record.server_id,
+            "java_path": record.java_path,
+            "required_major": required_java_major(record.minecraft_version),
+            "auto": await asyncio.to_thread(resolve, ""),
+            "next_start": await asyncio.to_thread(resolve, record.java_path),
+            "running": running.as_dict() if running else None,
+        }
+        return JSONResponse(body)
 
     async def api_server_files(request: Request) -> JSONResponse:
         sid = request.path_params["server_id"]
@@ -1413,6 +1449,7 @@ def create_web_app(agent: CultAgentApp):
             methods=["GET", "PUT"],
         ),
         Route("/v1/agent/settings", api_agent_settings, methods=["GET", "PUT"]),
+        Route("/v1/java", api_java, methods=["GET"]),
         Route("/v1/servers/{server_id}/files", api_server_files),
         Route(
             "/v1/servers/{server_id}/files/content",

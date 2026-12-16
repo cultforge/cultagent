@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.8
+
+### Added
+
+- The agent reports its self-update state (waiting for a server to stop, downloading, failed) to the cloud, so the launcher can show it on the agent's card.
+- Live player rows carry session stats (blocks mined, items crafted, kills, deaths, distance) counted from when the player joined. They follow the game's autosaves, about every 5 minutes.
+- macOS: the release workflow can build only the macOS binary for an existing tag and add it to that release's feed; the binary's signature is verified in CI.
+
+### Fixed
+
+- Data packs went to `world/` even when the guild's `server.properties` set another `level-name`.
+
 ## 0.2.7
 
 ### Added

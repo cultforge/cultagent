@@ -156,6 +156,22 @@ def resolve_entry_path(entry: dict[str, Any], server_root: Path | None = None) -
     return rel
 
 
+def _config_rel(rel: Any) -> str:
+    return str(rel).replace("\\", "/").lstrip("/")
+
+
+def _write_config(server_root: Path, rel: Any, body: Any) -> None:
+    """Write one ``manifest["config"]`` entry (dict/list bodies as JSON) under the server root."""
+    import json
+
+    path = _safe_join(server_root, _config_rel(rel))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(body, (dict, list)):
+        path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
+    else:
+        path.write_text(str(body), encoding="utf-8")
+
+
 def migrate_root_datapacks(server_root: Path) -> list[str]:
     """Move leftover ``server/datapacks/*`` into the active world datapacks folder."""
     root = Path(server_root).resolve()
@@ -589,12 +605,6 @@ async def install_manifest(
         if isinstance(e, dict) and e.get("project_id")
     }
 
-    # Ensure world datapacks folder exists and migrate any root-level leftovers.
-    migrated = migrate_root_datapacks(server_root)
-    if migrated:
-        warnings.append(f"migrated {len(migrated)} datapack(s) into world folder")
-    datapack_dir(server_root).mkdir(parents=True, exist_ok=True)
-
     if required_unresolved:
         labels = []
         for item in required_unresolved[:12]:
@@ -639,6 +649,24 @@ async def install_manifest(
     installed: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     errors: list[str] = []
+
+    # server.properties from the build config goes first: its level-name decides which world
+    # folder datapacks install into. The config pass after the files writes it again (and
+    # reports a failure), so config still wins over files and packs.
+    config = manifest.get("config")
+    config = config if isinstance(config, dict) else {}
+    for rel, body in config.items():
+        if _config_rel(rel) == "server.properties":
+            try:
+                _write_config(server_root, rel, body)
+            except Exception:
+                logger.debug("early server.properties write failed", exc_info=True)
+
+    # Ensure world datapacks folder exists and migrate any root-level leftovers.
+    migrated = migrate_root_datapacks(server_root)
+    if migrated:
+        warnings.append(f"migrated {len(migrated)} datapack(s) into world folder")
+    datapack_dir(server_root).mkdir(parents=True, exist_ok=True)
 
     work = [
         e
@@ -782,21 +810,12 @@ async def install_manifest(
                     errors.append(f"pack extract failed: {exc}")
 
     config_written: list[str] = []
-    config = manifest.get("config")
-    if isinstance(config, dict):
-        for rel, body in config.items():
-            try:
-                path = _safe_join(server_root, str(rel).replace("\\", "/").lstrip("/"))
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if isinstance(body, (dict, list)):
-                    import json
-
-                    path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-                else:
-                    path.write_text(str(body), encoding="utf-8")
-                config_written.append(str(rel))
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"config {rel}: {exc}")
+    for rel, body in config.items():
+        try:
+            _write_config(server_root, rel, body)
+            config_written.append(str(rel))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"config {rel}: {exc}")
 
     # Dependencies the server needs that the build doesn't ship at all.
     missing_deps = [

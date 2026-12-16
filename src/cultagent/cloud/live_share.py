@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from cultagent.cloud.guild_payloads import build_live_body
+from cultagent.cloud.player_stats import SessionBaselines
 from cultagent.config import parse_server_properties
 
 logger = logging.getLogger("cultagent.cloud.live_share")
@@ -92,6 +93,7 @@ class LiveSharePublisher:
     def __init__(self, app: Any) -> None:
         self.app = app
         self._last_post: dict[str, float] = {}
+        self.session_stats = SessionBaselines()
 
     async def add_automation_state(self, server_id: str, players: list[dict[str, Any]]) -> None:
         """Gamemode and dimension from the automation bridge (only when its mod runs on the server)."""
@@ -183,6 +185,9 @@ class LiveSharePublisher:
             snap = tracker.snapshot(str(local_id))
             players = build_live_players_from_presence(snap)
             await self.add_automation_state(str(local_id), players)
+            self.session_stats.apply(
+                str(local_id), rec.path if rec else None, players, list(snap.get("players") or [])
+            )
             events = tracker.peek_events(str(local_id), limit=20) if running else []
 
             facet = read_server_facet(rec.path if rec else None, record=rec)

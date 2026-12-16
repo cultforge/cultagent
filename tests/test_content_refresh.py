@@ -158,3 +158,35 @@ async def test_install_manifest_puts_datapacks_in_new_world(
     assert world == ["Terralith.zip", "towers.zip"]
     assert [p.name for p in (tmp_path / "mods").iterdir()] == ["real.jar"]
     assert sum("datapack listed as a mod" in w for w in result["warnings"]) == 1
+
+
+async def test_install_manifest_datapacks_follow_config_level_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cultagent.content import install
+
+    async def fake_download(client: object, urls: list[str], dest: Path, **_: object) -> dict:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"x")
+        return {"path": str(dest)}
+
+    monkeypatch.setattr(install, "_download", fake_download)
+    (tmp_path / "server.properties").write_text("level-name=world\n", encoding="utf-8")
+    manifest = {
+        "mode": "resolved",
+        "files": [
+            {"path": "datapacks/towers.zip", "kind": "datapack", "urls": ["https://x/towers.zip"]},
+            {"path": "mods/real.jar", "kind": "mod", "urls": ["https://x/real.jar"]},
+        ],
+        "config": {
+            "config/real-common.toml": "a = 1\n",
+            "/server.properties": "motd=Guild\nlevel-name=realm\n",
+        },
+    }
+    result = await install.install_manifest(manifest, tmp_path)
+    assert result["ok"], result
+    assert [p.name for p in (tmp_path / "realm" / "datapacks").iterdir()] == ["towers.zip"]
+    assert not (tmp_path / "world" / "datapacks").exists()
+    assert read_level_name(tmp_path) == "realm"
+    assert sorted(result["config_written"]) == ["/server.properties", "config/real-common.toml"]
+    assert (tmp_path / "config" / "real-common.toml").read_text(encoding="utf-8") == "a = 1\n"

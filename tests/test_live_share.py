@@ -264,3 +264,53 @@ async def test_live_rows_get_gamemode_and_dimension_from_automation() -> None:
     assert players[0]["dimension"] == "minecraft:the_nether"
     assert "gamemode" not in players[1]
     await LiveSharePublisher(app).add_automation_state("missing", players)  # no runtime: no-op
+
+
+def test_session_baselines_count_from_join(tmp_path: Any) -> None:
+    import json
+
+    from cultagent.cloud.player_stats import SessionBaselines
+
+    uid = "0123456789abcdef0123456789abcdef"
+    dashed = "01234567-89ab-cdef-0123-456789abcdef"
+    stats_dir = tmp_path / "world" / "stats"
+    stats_dir.mkdir(parents=True)
+
+    def write(mined: int, zombies: int, deaths: int) -> None:
+        doc = {"stats": {"minecraft:mined": {"minecraft:stone": mined},
+                         "minecraft:custom": {"minecraft:mob_kills": zombies,
+                                              "minecraft:deaths": deaths,
+                                              "minecraft:walk_one_cm": 50000}}}
+        (stats_dir / f"{dashed}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def rows() -> list[dict[str, Any]]:
+        return [{"minecraft_name": "Steve", "minecraft_uuid": uid,
+                 "session_stats": {"playtime_seconds": 60}}]
+
+    presence = [{"minecraft_uuid": uid, "joined_at": "2026-12-16T10:00:00+00:00"}]
+    sb = SessionBaselines()
+    write(100, 5, 1)  # totals at join (saved at the last logout)
+    first = rows()
+    sb.apply("srv_1", str(tmp_path), first, presence)
+    assert first[0]["session_stats"] == {
+        "playtime_seconds": 60, "blocks_mined": 0, "items_crafted": 0, "kills_mobs": 0,
+        "kills_players": 0, "deaths": 0, "distance_m": 0,
+    }
+    write(130, 7, 1)  # autosave mid-session
+    later = rows()
+    sb.apply("srv_1", str(tmp_path), later, presence)
+    assert later[0]["session_stats"]["blocks_mined"] == 30
+    assert later[0]["session_stats"]["kills_mobs"] == 2
+    assert later[0]["session_stats"]["playtime_seconds"] == 60  # the presence value wins
+
+    # Leave, then rejoin: a fresh baseline.
+    sb.apply("srv_1", str(tmp_path), [], [])
+    rejoin = rows()
+    sb.apply("srv_1", str(tmp_path), rejoin,
+             [{"minecraft_uuid": uid, "joined_at": "2026-12-16T12:00:00+00:00"}])
+    assert rejoin[0]["session_stats"]["blocks_mined"] == 0
+    # No usable uuid or server path: rows are left alone.
+    bare = [{"minecraft_name": "Alex"}]
+    sb.apply("srv_1", str(tmp_path), bare, [])
+    sb.apply("srv_2", None, rows(), presence)
+    assert bare == [{"minecraft_name": "Alex"}]

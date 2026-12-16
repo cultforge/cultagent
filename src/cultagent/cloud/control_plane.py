@@ -99,6 +99,11 @@ class ControlPlane:
         key = self._read_cache_key(action, resource_id, payload)
         self._read_cache[key] = (time.time(), result)
 
+    def update_state(self) -> dict[str, Any] | None:
+        """Self-update state for the heartbeat (None when the app has no updater)."""
+        updater = getattr(self.app, "updater", None)
+        return updater.cloud_state() if updater is not None else None
+
     def _capabilities(self, identity: Any) -> list[Any]:
         caps = list(identity.capabilities or [])
         automation = getattr(self.app, "automation", None)
@@ -158,6 +163,7 @@ class ControlPlane:
                     platform=identity.platform or None,
                     arch=identity.architecture or None,
                     capabilities=self._capabilities(identity),
+                    update=self.update_state(),
                 )
                 identity.status = AgentStatus.ONLINE
                 identity.touch()

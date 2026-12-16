@@ -3,12 +3,24 @@ name: Release cf-agent binaries
 # Pushing a tag vX.Y.Z publishes the release: the tag must equal the version in pyproject.toml and
 # src/cultagent/__init__.py, pytest must pass on every platform, then the binaries, latest.json
 # (the self-update feed, sha256 per binary) and SHA256SUMS.txt go to the GitHub release, marked
-# Latest. Pull requests and manual runs build and test only; they never publish.
+# Latest. Pull requests and manual runs build and test only; they never publish, except a manual
+# run given an existing release `tag`: it builds only macOS from that tag, adds the binary to the
+# release and merges darwin-arm64 into the release's latest.json and SHA256SUMS.txt:
+#   gh workflow run release-binaries.yml -R cultforge/cultagent -f tag=vX.Y.Z [-f macos_runner=macos-14]
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      tag:
+        description: "Existing release tag (e.g. v0.2.7): build only macOS from it and add it to that release"
+        type: string
+        default: ""
+      macos_runner:
+        description: "Apple silicon runner"
+        type: choice
+        options: [macos-15, macos-14]
+        default: macos-15
       include_darwin_amd64:
         description: "Also build Intel Mac on scarce macos-15-intel (often queues forever)"
         type: boolean
@@ -48,20 +60,32 @@ jobs:
             exit 1
           fi
 
+      - name: The release to add macOS to exists
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null
+
       - id: set
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           INCLUDE_DARWIN_AMD64: ${{ github.event.inputs.include_darwin_amd64 }}
+          ONLY_MACOS: ${{ inputs.tag != '' }}
+          MACOS_RUNNER: ${{ inputs.macos_runner || 'macos-15' }}
         run: |
           python3 <<'PY'
           import json, os
 
+          mac = {"os": os.environ["MACOS_RUNNER"], "platform_key": "darwin-arm64"}
           rows = [
               {"os": "windows-latest", "platform_key": "windows-amd64"},
               {"os": "ubuntu-22.04", "platform_key": "linux-amd64"},
-              {"os": "macos-15", "platform_key": "darwin-arm64"},
+              mac,
           ]
+          if os.environ.get("ONLY_MACOS") == "true":
+              rows = [mac]
           # macos-15-intel (Intel) is opt-in only — GitHub runners are scarce and queue for hours.
           # Without it latest.json gets a darwin-amd64 stub with no download (scripts/merge_latest.py).
           want_intel = os.environ.get("EVENT_NAME") == "workflow_dispatch" and (
@@ -89,6 +113,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
 
       - uses: actions/setup-python@v5
         with:
@@ -126,8 +152,12 @@ jobs:
       - name: Resolve release asset base URL
         id: base
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          if [ -n "${INPUT_TAG}" ]; then
+            echo "url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${INPUT_TAG}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             echo "url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" >> "$GITHUB_OUTPUT"
           else
@@ -150,6 +180,12 @@ jobs:
           chmod +x "$BIN" || true
           "$BIN" --help
           "$BIN" doctor || true
+          if [ "$RUNNER_OS" = macOS ]; then
+            # Nuitka ad-hoc signs the onefile binary (payload in its own segment, so the
+            # signature covers it); an unsigned or broken one won't run on Apple silicon.
+            codesign --verify --strict --verbose=2 "$BIN"
+            codesign -dv "$BIN"
+          fi
 
       - name: Upload dist artifacts
         if: github.event_name != 'pull_request'
@@ -179,11 +215,19 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: The release's current latest.json (macOS-only run)
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p latest.json -D release-base
+
       - name: Merge latest.json + collect binaries + SHA256SUMS
         env:
           REPO: ${{ github.repository }}
-          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-        run: python scripts/merge_latest.py artifacts release-out --repo "$REPO" ${TAG:+--tag "$TAG"}
+          TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || '') }}
+          BASE: ${{ inputs.tag != '' && 'release-base/latest.json' || '' }}
+        run: python scripts/merge_latest.py artifacts release-out --repo "$REPO" ${TAG:+--tag "$TAG"} ${BASE:+--base-feed "$BASE"}
 
       - name: Upload merged release bundle
         uses: actions/upload-artifact@v4
@@ -204,3 +248,11 @@ jobs:
           prerelease: false
           # Agents read releases/latest/download/latest.json first, so this release must be Latest.
           make_latest: "true"
+
+      - name: Add macOS to the existing release
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        # Leaves the notes and the Latest flag alone; replaces latest.json and SHA256SUMS.txt.
+        run: gh release upload "$TAG" release-out/* -R "$GITHUB_REPOSITORY" --clobber

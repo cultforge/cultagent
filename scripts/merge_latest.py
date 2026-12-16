@@ -37,10 +37,19 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def merge(artifacts: Path, out: Path, *, repo: str, tag: str | None) -> dict:
+def merge(
+    artifacts: Path, out: Path, *, repo: str, tag: str | None, base_feed: Path | None = None
+) -> dict:
+    """``base_feed``: the release's current latest.json (a macOS-only rerun); the new builds are
+    added to its platforms, so Windows/Linux stay without their binaries being rebuilt."""
     out.mkdir(parents=True, exist_ok=True)
     platforms: dict = {}
     version = None
+    base_version = None
+    if base_feed:
+        base = json.loads(base_feed.read_text(encoding="utf-8"))
+        base_version = base.get("version")
+        platforms.update(base.get("platforms") or {})
     for art in sorted(p for p in artifacts.iterdir() if p.is_dir()):
         latest = art / "latest.json"
         if latest.is_file():
@@ -57,6 +66,8 @@ def merge(artifacts: Path, out: Path, *, repo: str, tag: str | None) -> dict:
     tag = tag or f"v{version}"
     if tag != f"v{version}":
         raise SystemExit(f"Tag {tag} does not match built version {version}")
+    if base_feed and base_version != version:
+        raise SystemExit(f"{base_feed} is version {base_version}, built {version}")
 
     base = f"https://github.com/{repo}/releases/download/{tag}"
     for key, entry in list(platforms.items()):
@@ -83,6 +94,11 @@ def merge(artifacts: Path, out: Path, *, repo: str, tag: str | None) -> dict:
             if str(e.get("hash", "")).removeprefix("sha256:") != digest:
                 raise SystemExit(f"{f.name}: sha256 {digest} != latest.json {e.get('hash')}")
         sums.append(f"{digest}  {f.name}")
+    # Binaries already on the release (base feed) keep their line.
+    for e in platforms.values():
+        if isinstance(e, dict) and e.get("filename") and not (out / e["filename"]).is_file():
+            sums.append(f"{str(e.get('hash', '')).removeprefix('sha256:')}  {e['filename']}")
+    sums.sort(key=lambda line: line.split("  ", 1)[1])
     sums.append(f"{_sha256(out / 'latest.json')}  latest.json")
     (out / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n", encoding="utf-8")
     missing = [k for k in REQUIRED if not (platforms.get(k) or {}).get("filename")]
@@ -97,8 +113,10 @@ def main() -> int:
     parser.add_argument("out", type=Path)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tag", default=None, help="vX.Y.Z; defaults to v<version>")
+    parser.add_argument("--base-feed", type=Path, default=None, help="the release's latest.json to add to")
     args = parser.parse_args()
-    print(json.dumps(merge(args.artifacts, args.out, repo=args.repo, tag=args.tag), indent=2))
+    feed = merge(args.artifacts, args.out, repo=args.repo, tag=args.tag, base_feed=args.base_feed)
+    print(json.dumps(feed, indent=2))
     return 0
 
 

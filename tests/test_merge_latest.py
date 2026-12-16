@@ -79,6 +79,32 @@ def test_merge_needs_windows_and_linux_not_macos(tmp_path: Path) -> None:
     assert "darwin-arm64" not in feed["platforms"]
 
 
+def test_macos_only_rerun_keeps_the_release(tmp_path: Path) -> None:
+    first = tmp_path / "first"
+    _artifact(first, "windows-amd64", b"win")
+    _artifact(first, "linux-amd64", b"linux")
+    merge_latest.merge(first, tmp_path / "rel", repo="r/r", tag="v0.2.4")
+    base = tmp_path / "rel" / "latest.json"
+
+    mac = tmp_path / "mac"
+    _artifact(mac, "darwin-arm64", b"mac")
+    out = tmp_path / "out"
+    feed = merge_latest.merge(mac, out, repo="r/r", tag="v0.2.4", base_feed=base)
+
+    assert {"windows-amd64", "linux-amd64", "darwin-arm64"} <= set(feed["platforms"])
+    assert feed["platforms"]["linux-amd64"]["filelink"].endswith("/v0.2.4/cf-agent-0.2.4-linux-amd64")
+    assert sorted(p.name for p in out.glob("cf-agent-*")) == ["cf-agent-0.2.4-darwin-arm64"]
+    sums = (out / "SHA256SUMS.txt").read_text().splitlines()
+    for payload, name in ((b"win", "cf-agent-0.2.4-windows-amd64.exe"), (b"mac", "cf-agent-0.2.4-darwin-arm64")):
+        assert f"{hashlib.sha256(payload).hexdigest()}  {name}" in sums
+    assert sums[-1].endswith("  latest.json")
+
+    other = tmp_path / "other"
+    _artifact(other, "darwin-arm64", b"mac", version="0.2.5")
+    with pytest.raises(SystemExit, match="built 0.2.5"):
+        merge_latest.merge(other, tmp_path / "x", repo="r/r", tag="v0.2.5", base_feed=base)
+
+
 def test_build_release_feed_has_no_flat_binary(tmp_path: Path, monkeypatch) -> None:
     spec = importlib.util.spec_from_file_location(
         "build_release", Path(__file__).resolve().parents[1] / "scripts" / "build_release.py"

@@ -207,6 +207,14 @@ python scripts/build_release.py
 
 Also mirror `latest.json` to `https://api.cultforge.com/static/agent/latest.json` if you want `cf-agent update-check` without hitting GitHub.
 
+**macOS:** the binary is ad-hoc signed, not Developer ID signed. If you downloaded it in a
+browser, clear the quarantine flag once before running it (or download with `curl -fLO`):
+
+```bash
+chmod +x cf-agent-*-darwin-arm64
+xattr -d com.apple.quarantine cf-agent-*-darwin-arm64
+```
+
 Example schema: [`packaging/latest.example.json`](packaging/latest.example.json).
 
 ### Panel acceptance checklist

@@ -97,6 +97,21 @@ For this release: `v0.2.4`. Never move or reuse a pushed tag; ship `v0.2.5` inst
    binaries, `latest.json` and `SHA256SUMS.txt`.
 
 Pull requests and manual runs (`workflow_dispatch`) build and test only; they never publish.
+
+**macOS missing from a release** (its runner was never assigned): build it later for that tag.
+It builds only macOS from the tag, uploads the binary and merges `darwin-arm64` into the
+release's existing `latest.json` / `SHA256SUMS.txt` (Windows/Linux entries stay; notes and the
+Latest flag are untouched). Then copy the new `latest.json` to the API mirror again.
+
+```powershell
+gh workflow run release-binaries.yml -R cultforge/cultagent -f tag=v0.2.8   # add -f macos_runner=macos-14 if macos-15 queues
+```
+
+The Mac binary is ad-hoc signed (Nuitka does it; CI checks it with `codesign --verify`). No
+Developer ID, so a copy downloaded in a browser is quarantined: run
+`xattr -d com.apple.quarantine cf-agent-<version>-darwin-arm64` once (or download it with
+`curl -fLO`, which doesn't quarantine). Self-updates are downloaded by the agent itself and
+aren't quarantined.
 `forge-bridge.yml` runs on pull requests that touch `forge/cultbridge/**` or automation code.
 
 **Secrets:** none beyond the automatic `GITHUB_TOKEN`. Repo setting: Actions → General →

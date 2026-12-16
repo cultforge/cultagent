@@ -260,6 +260,7 @@ class CloudRealtime:
                     platform=identity.platform or None,
                     arch=identity.architecture or None,
                     capabilities=identity.capabilities,
+                    update=self.control_plane.update_state(),
                 )
                 identity.status = AgentStatus.ONLINE
                 identity.touch()

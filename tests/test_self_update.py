@@ -268,3 +268,61 @@ def test_restart_execs_without_systemd_restart(monkeypatch: pytest.MonkeyPatch) 
     (path, argv, env), = calls
     assert argv[0] == path == str(Path("/opt/cf-agent"))
     assert "NUITKA_ONEFILE_PARENT" not in env
+
+
+async def test_cloud_state_reports_pending_with_server_names(
+    tmp_path: Path, frozen: dict[str, Any]
+) -> None:
+    app = FakeApp(tmp_path, busy=["srv_1a2b"])
+
+    async def get(sid: str) -> Any:
+        return SimpleNamespace(name="Survival") if sid == "srv_1a2b" else None
+
+    app.servers.get = get
+    updater = AutoUpdater(app)
+    await updater.run_once()
+    cloud = updater.cloud_state()
+    assert cloud["state"] == "pending" and cloud["waiting_for"] == ["Survival"]
+    assert cloud["available_version"] == "9.9.9" and cloud["last_error"] is None
+    assert cloud["checked_at"] and cloud["checked_at"].endswith("+00:00")
+    assert updater.status()["message"] == "update pending: waiting for srv_1a2b to stop"
+
+    app.busy = []
+    await updater.run_once()
+    assert updater.cloud_state()["state"] == "restarting"
+    assert updater.cloud_state()["waiting_for"] == []
+
+
+async def test_cloud_state_reports_failures(
+    tmp_path: Path, frozen: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(updates, "swap_binary", lambda *a: {"ok": False, "error": "bad binary"})
+    updater = AutoUpdater(FakeApp(tmp_path))
+    await updater.run_once()
+    cloud = updater.cloud_state()
+    assert cloud["state"] == "failed" and cloud["last_error"] == "bad binary"
+    assert cloud["waiting_for"] == []
+
+
+async def test_heartbeat_sends_update_state() -> None:
+    from cultagent.cloud.client import CultForgeClient
+    from cultagent.cloud.control_plane import ControlPlane
+    from cultagent.settings import CloudSection
+
+    client = CultForgeClient(CloudSection())
+    bodies: list[dict[str, Any]] = []
+
+    async def fake_request(method: str, path: str, **kw: Any) -> dict[str, Any]:
+        bodies.append(kw.get("json_body") or {})
+        return {}
+
+    client._request = fake_request  # type: ignore[method-assign]
+    await client.heartbeat("cagt_x", update={"state": "pending"})
+    await client.heartbeat("cagt_x")
+    assert bodies[0]["update"] == {"state": "pending"} and "update" not in bodies[1]
+
+    plane = ControlPlane.__new__(ControlPlane)
+    plane.app = SimpleNamespace(updater=SimpleNamespace(cloud_state=lambda: {"state": "idle"}))
+    assert plane.update_state() == {"state": "idle"}
+    plane.app = SimpleNamespace()
+    assert plane.update_state() is None

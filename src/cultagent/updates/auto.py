@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ class AutoUpdater:
         self.swapped = False
 
     def _set(self, state: str, message: str = "", **extra: Any) -> dict[str, Any]:
+        extra.setdefault("waiting_for", [])
         self.state.update(state=state, message=message, updated_at=time.time(), **extra)
         if message:
             logger.info("Self-update: %s", message)
@@ -36,6 +38,32 @@ class AutoUpdater:
 
     def _busy(self) -> list[str]:
         return self.app.servers.busy_server_ids()
+
+    async def _names(self, server_ids: list[str]) -> list[str]:
+        """Display names of the servers the update waits for (ids when a name is unknown)."""
+        get = getattr(self.app.servers, "get", None)
+        names = []
+        for sid in server_ids:
+            try:
+                rec = await get(sid) if get is not None else None
+            except Exception:  # noqa: BLE001 - a name is cosmetic
+                rec = None
+            names.append(str(getattr(rec, "name", "") or sid))
+        return names
+
+    def cloud_state(self) -> dict[str, Any]:
+        """The heartbeat's ``update`` object: the API stores it for the launcher's node card."""
+        state = self.state
+        latest = state.get("latest")
+        checked = state.get("checked_at")
+        return {
+            "state": state.get("state"),
+            "current_version": __version__,
+            "available_version": latest if latest and latest != __version__ else None,
+            "waiting_for": list(state.get("waiting_for") or []),
+            "last_error": state.get("message") if state.get("state") == "failed" else None,
+            "checked_at": datetime.fromtimestamp(checked, UTC).isoformat() if checked else None,
+        }
 
     async def run(self) -> None:
         """Background loop: once shortly after start, then every ``check_interval_hours``."""
@@ -79,7 +107,11 @@ class AutoUpdater:
             await updates.download_verified(check, staged)
             busy = self._busy()
             if busy:
-                return self._set("pending", f"update pending: waiting for {', '.join(busy)} to stop")
+                return self._set(
+                    "pending",
+                    f"update pending: waiting for {', '.join(busy)} to stop",
+                    waiting_for=await self._names(busy),
+                )
             self._set("applying", f"installing {latest}")
             result = await asyncio.to_thread(
                 updates.swap_binary, updates.current_executable(), staged, latest
@@ -92,6 +124,10 @@ class AutoUpdater:
         # A server may have started while the binary was swapped: never stop it for an update.
         busy = self._busy()
         if busy:
-            return self._set("pending", f"update pending: waiting for {', '.join(busy)} to stop")
+            return self._set(
+                "pending",
+                f"update pending: waiting for {', '.join(busy)} to stop",
+                waiting_for=await self._names(busy),
+            )
         self.app.request_restart()
         return self._set("restarting", f"restarting into {self.state['latest']}")

@@ -239,6 +239,7 @@ class CultForgeClient:
         platform: str | None = None,
         arch: str | None = None,
         capabilities: list[Any] | None = None,
+        update: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"status": status}
         if agent_version:
@@ -249,6 +250,8 @@ class CultForgeClient:
             body["arch"] = arch
         if capabilities is not None:
             body["capabilities"] = capabilities
+        if update is not None:
+            body["update"] = update  # self-update state; older APIs ignore it
         return await self._request(
             "POST",
             "/v1/agent/heartbeat",

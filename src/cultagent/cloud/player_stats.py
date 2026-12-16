@@ -99,6 +99,70 @@ def stats_from_vanilla(doc: Any) -> dict[str, int]:
     }
 
 
+# World stat -> live ``session_stats`` key the API accepts (playtime comes from the join time).
+SESSION_KEYS = {
+    "blocks_mined": "blocks_mined",
+    "items_crafted": "items_crafted",
+    "mob_kills": "kills_mobs",
+    "player_kills": "kills_players",
+    "deaths": "deaths",
+    "distance_m": "distance_m",
+}
+
+
+def _dashed_uuid(raw: Any) -> str | None:
+    hexs = str(raw or "").replace("-", "").lower()
+    if len(hexs) != 32 or any(ch not in "0123456789abcdef" for ch in hexs):
+        return None
+    return f"{hexs[:8]}-{hexs[8:12]}-{hexs[12:16]}-{hexs[16:20]}-{hexs[20:]}"
+
+
+class SessionBaselines:
+    """This-session stats: a player's world stat totals at join, subtracted from the latest ones.
+
+    Vanilla writes ``<level>/stats/<uuid>.json`` at logout and on autosave, so the file read at
+    join holds the previous totals and the session numbers move with each autosave (~5 min).
+    shortcut: the baseline is taken when the agent first sees the player, so a session that
+    started before the agent (re)started counts from then; persist baselines if that matters.
+    """
+
+    def __init__(self) -> None:
+        self._base: dict[tuple[str, str], tuple[Any, dict[str, int]]] = {}
+
+    def apply(
+        self,
+        server_id: str,
+        server_root: Any,
+        rows: list[dict[str, Any]],
+        presence: list[Any],
+    ) -> None:
+        """Add session stats to live player rows (keys already set are kept)."""
+        seen: set[tuple[str, str]] = set()
+        if rows and isinstance(server_root, (str, Path)):
+            root = Path(server_root)
+            stats_dir = root / read_level_name(root) / "stats"
+            joined = {
+                _dashed_uuid(p.get("minecraft_uuid") or p.get("uuid")): p.get("joined_at")
+                for p in presence
+                if isinstance(p, dict)
+            }
+            for row in rows:
+                uid = _dashed_uuid(row.get("minecraft_uuid"))
+                if uid is None:
+                    continue
+                key = (server_id, uid)
+                seen.add(key)
+                totals = stats_from_vanilla(_load_json(stats_dir / f"{uid}.json"))
+                base = self._base.get(key)
+                if base is None or base[0] != joined.get(uid):  # first sight since this join
+                    base = self._base[key] = (joined.get(uid), totals)
+                session = row.setdefault("session_stats", {})
+                for src, dst in SESSION_KEYS.items():
+                    session.setdefault(dst, max(0, totals.get(src, 0) - base[1].get(src, 0)))
+        for key in [k for k in self._base if k[0] == server_id and k not in seen]:
+            del self._base[key]  # left the server: the next join takes a fresh baseline
+
+
 def _parse_mc_time(raw: Any) -> str | None:
     """Advancement criteria times look like ``2024-05-01 12:00:00 +0000``."""
     try:

@@ -13,6 +13,7 @@
 - Cloud commands find the server by local id, cloud id or workload, also right after binding. An unknown server gives a clear error.
 - Binding an existing server no longer creates a second, empty one after an agent restart. A cloud server moved to another local server, or a deleted one, no longer resolves to the old one.
 - Progress of guild missions is reported for bound servers (it was looked up by a field the API does not send).
+- Backups leave out the server's private CultStore key, so a shared backup doesn't give it away. Restoring keeps the key that is there.
 - A bound server's default "stopped" state in the cloud no longer counts as a request to stop it, and a requested restart runs once.
 
 ## 0.2.8

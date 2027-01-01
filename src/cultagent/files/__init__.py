@@ -20,6 +20,9 @@ _BACKUP_SKIP_DIR_NAMES = {
     ".cache",
 }
 
+# Holds the server's private CultStore key, and backups get shared. A restore keeps the key that is there.
+_BACKUP_SKIP_FILE_NAMES = {"worldmint-cultstore.json"}
+
 _PARTIAL_SUFFIX = ".partial"
 # Windows: ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33) surface as PermissionError.
 _LOCK_RETRIES = 5
@@ -257,7 +260,7 @@ class BackupManager:
                         rel = path.relative_to(source)
                         if any(part in _BACKUP_SKIP_DIR_NAMES for part in rel.parts[:-1]):
                             continue
-                        if path.name.lower().endswith(".lock"):
+                        if path.name.lower().endswith(".lock") or path.name.lower() in _BACKUP_SKIP_FILE_NAMES:
                             skipped.append(rel.as_posix())
                             continue
                         if not _zip_file(zf, path, rel.as_posix()):

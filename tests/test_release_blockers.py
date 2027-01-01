@@ -266,3 +266,20 @@ def test_cli_version_flag() -> None:
 
     res = CliRunner().invoke(app, ["--version"])
     assert res.exit_code == 0 and __version__ in res.output
+
+
+def test_backups_leave_out_the_cultstore_private_key(tmp_path):
+    import zipfile
+
+    from cultagent.files import BackupManager
+
+    key = tmp_path / "srv" / "world" / "serverconfig" / "worldmint-cultstore.json"
+    key.parent.mkdir(parents=True)
+    key.write_text("secret", encoding="utf-8")
+    (key.parent / "other.toml").write_text("a = 1", encoding="utf-8")
+    manager = BackupManager(tmp_path / "backups")
+    made = manager.create_backup(tmp_path / "srv", "s1")
+    with zipfile.ZipFile(made["path"]) as zf:
+        assert zf.namelist() == ["world/serverconfig/other.toml"]
+    manager.restore_backup(Path(made["path"]), tmp_path / "srv", confirm=True)
+    assert key.read_text(encoding="utf-8") == "secret"

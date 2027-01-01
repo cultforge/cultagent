@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.9
+
+### Added
+
+- CultStore: a server that runs WorldMint and the bridge mod gets its signed token limits from CultForge. The agent reports the server's public key, sets the store key once and refreshes the grant when it changes. Values are checked before they reach the console; the private key is never read out. Guild servers only.
+
+### Fixed
+
+- Mission Planner: missions make sense for the player. Nothing asks for decoration, for materials beyond the player's tools or a dimension they have not been to, for something they already hold, or for items made in machines (the bridge cannot count those, so such a mission never progressed). Quantities fit the use. Rewards are useful to the player, vary, and are not the objective's own item or its ingredients. Items made from modded ores now have a price.
+- Servers bound after they were created: the agent reports the local server for every bound workload, running or stopped, which fixes "local_server_id is required for server-scoped actions" once the server has been reported.
+- Cloud commands find the server by local id, cloud id or workload, also right after binding. An unknown server gives a clear error.
+- Binding an existing server no longer creates a second, empty one after an agent restart. A cloud server moved to another local server, or a deleted one, no longer resolves to the old one.
+- Progress of guild missions is reported for bound servers (it was looked up by a field the API does not send).
+- A bound server's default "stopped" state in the cloud no longer counts as a request to stop it, and a requested restart runs once.
+
 ## 0.2.8
 
 ### Added

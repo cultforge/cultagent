@@ -19,6 +19,7 @@ from cultagent.automation.bridge.endpoint import (
 )
 from cultagent.automation.bridge.listener import BridgeListener
 from cultagent.automation.config import AutomationSection, eligibility, server_prefs
+from cultagent.automation.cultstore import CultStoreSync
 from cultagent.automation.missions.guild import CAPABILITIES as GUILD_CAPABILITIES
 from cultagent.automation.missions.guild import GuildMissionSync
 from cultagent.automation.missions.service import MissionService
@@ -62,6 +63,7 @@ class AutomationService:
         )
         self.app = app
         self.guild: GuildMissionSync | None = None
+        self.cultstore: CultStoreSync | None = None
         self._guild_task: asyncio.Task[None] | None = None
         self._unsubscribe: Any = None
         self._started = False
@@ -104,6 +106,7 @@ class AutomationService:
             audit=self._audit,
         )
         if self.app is not None:
+            self.cultstore = CultStoreSync(app=self.app, servers=self.servers, runtimes=self.runtimes)
             self._guild_task = asyncio.create_task(self._guild_loop(), name="guild-missions")
         for record in await self.servers.list_servers():
             ok, _reason = eligibility(record)
@@ -147,6 +150,13 @@ class AutomationService:
                 raise
             except Exception:  # never let the sync loop die
                 logger.exception("guild mission sync failed")
+            try:
+                if self.cultstore is not None:
+                    await self.cultstore.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("CultStore limit sync failed")
             await asyncio.sleep(60)
 
     def capabilities(self) -> list[str]:

@@ -701,6 +701,15 @@ class CultForgeClient:
             json_body=body,
         )
 
+    async def post_cultstore_grant(self, agent_token: str, body: dict[str, Any]) -> dict[str, Any]:
+        """POST /v1/agent/cultstore/grant: report a server's public key, get its signed limits."""
+        return await self._request(
+            "POST",
+            "/v1/agent/cultstore/grant",
+            agent_token=agent_token,
+            json_body=body,
+        )
+
     async def post_player_stats(self, agent_token: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST /v1/agent/guild/player-stats — stat snapshots + unlocks, idempotent by event_id."""
         return await self._request(

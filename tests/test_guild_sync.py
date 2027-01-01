@@ -306,3 +306,55 @@ async def test_sync_old_api_and_403(tmp_path: Path) -> None:
     cloud.fail = CloudError("not primary", status_code=403)
     out = await sync.tick("tok", force=True)
     assert sync.pending() == 0  # dropped, not retried forever
+
+
+def _nbt(v) -> tuple[int, bytes]:
+    """Enough of NBT to write a test chunk: int, str, tuple (int array), list, dict."""
+    import struct
+
+    if isinstance(v, int):
+        return 3, struct.pack(">i", v)
+    if isinstance(v, str):
+        return 8, struct.pack(">H", len(v.encode())) + v.encode()
+    if isinstance(v, tuple):
+        return 11, struct.pack(f">i{len(v)}i", len(v), *v)
+    if isinstance(v, list):
+        rows = [_nbt(x) for x in v]
+        return 9, struct.pack(">bi", rows[0][0] if rows else 0, len(rows)) + b"".join(b for _, b in rows)
+    out = b""
+    for k, x in v.items():
+        kind, body = _nbt(x)
+        out += struct.pack(">bH", kind, len(k)) + k.encode() + body
+    return 10, out + b"\0"
+
+
+def test_scan_reads_each_players_tame_animals(tmp_path: Path) -> None:
+    import gzip
+    import struct
+    import zlib
+
+    _world(tmp_path, UA, play_ticks=20, mined=1)
+    who = tuple(struct.unpack(">4i", bytes.fromhex(UA.replace("-", ""))))
+    chunk = {"DataVersion": 3465, "Entities": [
+        {"id": "minecraft:wolf", "UUID": (1, 2, 3, 1), "Owner": who, "CollarColor": 3, "CustomName": '{"text":"§aBruno"}', "variant": "minecraft:ashen"},
+        {"id": "minecraft:horse", "UUID": (1, 2, 3, 2), "Owner": who, "Variant": 0x202, "Age": -500},
+        {"id": "minecraft:cat", "UUID": (1, 2, 3, 4), "Owner": (9, 9, 9, 9), "variant": "minecraft:tabby"},
+        {"id": "minecraft:wolf", "UUID": (1, 2, 3, 5)},
+    ]}
+    body = zlib.compress(b"\x0a\0\0" + _nbt(chunk)[1])
+    folder = tmp_path / "realm" / "entities"
+    folder.mkdir()
+    head = bytearray(8192)
+    head[2], head[3] = 2, 1
+    (folder / "r.0.0.mca").write_bytes(bytes(head) + struct.pack(">ib", len(body) + 1, 2) + body)
+    (folder / "r.0.1.mca").write_bytes(b"not a region file")
+    (tmp_path / "realm" / "playerdata").mkdir()
+    parrot = {"ShoulderEntityLeft": {"id": "minecraft:parrot", "UUID": (1, 2, 3, 6), "Owner": who, "Variant": 4, "CustomName": '"Kiwi"'}}
+    (tmp_path / "realm" / "playerdata" / f"{UA}.dat").write_bytes(gzip.compress(b"\x0a\0\0" + _nbt(parrot)[1]))
+    out = scan_world(tmp_path)["players"][UA]["pets"]
+    assert [(p["kind"], p["look"], p["mark"], p["collar"], p["baby"], p["name"]) for p in out] == [
+        ("wolf", "wolf__wolf_ashen_tame", "", 3, False, "Bruno"),
+        ("parrot", "parrot__parrot_grey", "", -1, False, "Kiwi"),
+        ("horse", "horse__horse_chestnut", "horse__horse_markings_whitefield", -1, True, ""),
+    ]
+    assert all(len(p["id"]) == 12 for p in out) and scan_world(tmp_path)["players"][UA]["pets"] == out

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+### Added
+
+- Pets: the stats report carries each player's tame animals (kind, looks, name tag), read from the world files. Positions are never sent. Only files that changed are read again.
+
 ## 0.2.9
 
 ### Added

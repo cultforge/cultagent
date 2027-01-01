@@ -8,7 +8,8 @@ What syncs, nothing else (no logs, no chat, no positions):
 
 - stat totals: playtime_seconds, blocks_mined, items_crafted, mob_kills, player_kills,
   deaths, distance_m;
-- completed advancements (recipe unlocks are skipped), with their completion time.
+- completed advancements (recipe unlocks are skipped), with their completion time;
+- the player's tame animals: kind, looks and name tag (``pets.py``).
 
 Event ids are deterministic (same snapshot or advancement = same id), so a retry after a
 crash or an offline stretch is a duplicate on the API, never a double count. Pending items
@@ -27,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from cultagent.cloud.pets import scan_pets
 from cultagent.content.install import read_level_name
 
 logger = logging.getLogger("cultagent.cloud.player_stats")
@@ -206,6 +208,7 @@ def scan_world(server_root: Path) -> dict[str, Any]:
             if isinstance(row, dict) and row.get("uuid") and row.get("name"):
                 names[str(row["uuid"]).lower()] = str(row["name"])[:16]
     players: dict[str, dict[str, Any]] = {}
+    pets = scan_pets(level)
     stats_dir = level / "stats"
     if stats_dir.is_dir():
         for path in sorted(stats_dir.glob("*.json")):
@@ -219,7 +222,7 @@ def scan_world(server_root: Path) -> dict[str, Any]:
                 mtime = path.stat().st_mtime
             except OSError:
                 continue
-            players[uid] = {"stats": stats, "observed_at": _iso(mtime), "name": names.get(uid)}
+            players[uid] = {"stats": stats, "observed_at": _iso(mtime), "name": names.get(uid), "pets": pets.get(uid, [])}
     unlocks: list[dict[str, Any]] = []
     adv_dir = level / "advancements"
     if adv_dir.is_dir():
@@ -284,7 +287,9 @@ class PlayerStatsSync:
         added = 0
         for uid, row in (scan.get("players") or {}).items():
             stats = {k: int(row["stats"].get(k, 0)) for k in STAT_KEYS}
-            digest = _event_id(server_id, uid, json.dumps(stats, sort_keys=True))
+            pets = row.get("pets") or []
+            facts = [stats, pets] if pets else stats  # without animals the id stays what older versions sent
+            digest = _event_id(server_id, uid, json.dumps(facts, sort_keys=True))
             if sent.get(f"p:{uid}") == digest:
                 continue
             item = {
@@ -292,6 +297,7 @@ class PlayerStatsSync:
                 "minecraft_uuid": uid,
                 "observed_at": row.get("observed_at"),
                 "stats": stats,
+                "pets": pets,
             }
             if row.get("name"):
                 item["minecraft_name"] = row["name"]

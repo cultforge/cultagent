@@ -336,9 +336,7 @@ class PlayerStatsSync:
             cloud_id = bindings.cloud_server_id(b)
             if not cloud_id:
                 continue
-            local = self.app.servers.resolve_local_id(str(cloud_id)) or str(
-                b.get("local_server_id") or ""
-            ).strip()
+            local = bindings.local_id_for_binding(b, self.app.servers.resolve_local_id)
             if local:
                 out.append((str(cloud_id), local))
         return out

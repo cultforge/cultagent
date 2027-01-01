@@ -305,7 +305,9 @@ class GuildMissionSync:
 
     def _binding_for_local(self, local_id: str) -> dict[str, Any] | None:
         for binding in self.app.bindings.active_bindings():
-            local = str(binding.get("local_server_id") or binding.get("resource_id") or "")
+            local = self.app.bindings.local_server_id_for(
+                self.app.bindings.cloud_server_id(binding) or ""
+            )
             if local == local_id and binding.get("scope", "guild") != "personal":
                 return binding
         return None

@@ -237,6 +237,7 @@ def _app(tmp_path: Path, worlds: dict[str, Path], cloud: FakeCloud) -> Any:
     bindings = SimpleNamespace(
         primary_bindings=lambda: [{"scope": "guild", "guild_server_id": gs, "local_server_id": f"loc_{gs}"} for gs in worlds],
         cloud_server_id=lambda b: b["guild_server_id"],
+        local_id_for_binding=lambda b, _resolve: b["local_server_id"],
     )
 
     async def get(local: str):

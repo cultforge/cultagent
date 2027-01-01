@@ -97,6 +97,8 @@ class BindingCache:
             bind_payload = await client.list_bindings(token)
             raw = self._unwrap_list(bind_payload)
             self.bindings = [b for b in raw if self._binding_belongs_here(b)]
+            bound = {str(b.get("workload_id") or "") for b in self.active_bindings()}
+            self.workload_local = {k: v for k, v in self.workload_local.items() if k in bound}
             dropped = len(raw) - len(self.bindings)
             summary["bindings"] = len(self.bindings)
             if dropped:
@@ -154,7 +156,7 @@ class BindingCache:
         if not sid:
             return None
         for b in self.active_bindings():
-            local = str(b.get("local_server_id") or b.get("resource_id") or "").strip()
+            local = self.local_id_for_binding(b) or ""
             clouds = {
                 str(b.get("guild_server_id") or "").strip(),
                 str(b.get("personal_server_id") or "").strip(),

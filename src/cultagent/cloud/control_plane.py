@@ -16,6 +16,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("cultagent.cloud.control_plane")
 
+CLOUD_ID_KEYS = ("guild_server_id", "personal_server_id", "cloud_server_id", "server_id")
+#: ``server.*`` commands that do not act on one existing local server.
+SERVERLESS_ACTIONS = frozenset(
+    {"server.list", "server.clone", "server.mods.search", "server.mods.project",
+     "server.mods.versions"}
+)
+
 
 class ControlPlane:
     def __init__(self, app: CultAgentApp) -> None:
@@ -24,6 +31,7 @@ class ControlPlane:
         self.store: IdentityStore = app.identity_store
         self._poll_interval = max(5, int(app.config.cloud.poll_interval_seconds))
         self._seen_command_ids: set[str] = set()
+        self._desired_seen: dict[str, str] = {}  # workload id -> desired state at the last poll
         self._backoff_until = 0.0
         self._backoff_seconds = 0
         self._read_cache: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -147,10 +155,6 @@ class ControlPlane:
                     self.client, token, identity=identity
                 )
                 summary["bindings_refresh"] = bind_summary
-                try:
-                    summary["bound_locals"] = await self._ensure_bound_locals()
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("ensure bound locals failed: %s", exc)
             except CloudError as exc:
                 self._note_cloud_error(exc)
                 logger.debug("bindings refresh failed: %s", exc)
@@ -187,6 +191,15 @@ class ControlPlane:
             if isinstance(interval, int) and interval >= 5:
                 self._poll_interval = interval
 
+            # Only the poll says which local server a workload runs on, so read it before
+            # creating servers for bindings that seem to have none.
+            desired = data.get("desired_workloads") or []
+            self._learn_locals(desired)
+            try:
+                summary["bound_locals"] = await self._ensure_bound_locals()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ensure bound locals failed: %s", exc)
+
             commands = data.get("commands") or []
             for cmd in commands:
                 if not isinstance(cmd, dict):
@@ -194,8 +207,7 @@ class ControlPlane:
                 await self._execute_command(token, cmd)
                 summary["commands"] = int(summary["commands"]) + 1
 
-            desired = data.get("desired_workloads") or []
-            if desired:
+            if desired or self.app.bindings.active_bindings():
                 await self._sync_workloads(token, desired)
                 summary["workloads"] = len(desired)
             missions = data.get("desired_missions")
@@ -273,6 +285,28 @@ class ControlPlane:
                 return row
         return {}
 
+    def _learn_locals(self, workloads: list[Any]) -> None:
+        """Remember which local server each workload runs on, and forget deleted servers."""
+        known = self.app.bindings.workload_local
+        for workload_id, local_id in list(known.items()):
+            if self.app.servers.resolve_local_id(local_id) is None:
+                del known[workload_id]
+        for item in workloads:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            local_id = self.app.servers.resolve_local_id(str(item.get("local_server_id") or ""))
+            if local_id:
+                known[str(item["id"])] = local_id
+
+    async def _release_cloud_id(self, cloud_id: str, keep: str) -> None:
+        """A cloud server moved to another local one: the old one must stop answering to its id."""
+        for other in await self.app.servers.list_servers():
+            meta = other.metadata or {}
+            stale = [k for k in CLOUD_ID_KEYS if str(meta.get(k) or "") == cloud_id]
+            if other.server_id != keep and stale:
+                other.metadata = {k: v for k, v in meta.items() if k not in stale}
+                await self.app.servers.update_record(other)
+
     async def _sync_bound_record(
         self,
         record: Any,
@@ -284,6 +318,8 @@ class ControlPlane:
         row = self._cloud_server_row(cloud_id)
         scope = str(binding.get("scope") or self.app.bindings.mode)
         meta = dict(record.metadata or {})
+        await self._release_cloud_id(cloud_id, record.server_id)
+        meta.pop("guild_server_id" if scope == "personal" else "personal_server_id", None)
         if scope == "personal":
             meta["personal_server_id"] = cloud_id
             meta["scope"] = "personal"
@@ -350,7 +386,7 @@ class ControlPlane:
                 ).strip() or None
             if not cloud_id:
                 continue
-            existing = self.app.servers.resolve_local_id(cloud_id)
+            existing = self._local_for(binding)
             if existing:
                 record = await self.app.servers.get(existing)
                 if record is not None:
@@ -363,6 +399,32 @@ class ControlPlane:
             created.append(record.server_id)
             logger.info("Bound server materialized locally %s (%s)", name, record.server_id)
         return {"created": created, "already": skipped}
+
+    def _resolve_server(self, cmd: dict[str, Any], payload: dict[str, Any]) -> str | None:
+        """The local server a command is about: from a local id, a cloud id or the workload."""
+        bindings, resolve = self.app.bindings, self.app.servers.resolve_local_id
+        self._learn_locals([])
+        for key in ("local_server_id", "resource_id", "server_id"):
+            wanted = str(payload.get(key) or "").strip()
+            if not wanted:
+                continue
+            binding = bindings.binding_for_server(wanted)
+            found = self._local_for(binding) if binding else None
+            if found := found or resolve(wanted):
+                return found
+        workload_id = str(payload.get("workload_id") or cmd.get("workload_id") or "")
+        binding = bindings.binding_for_workload(workload_id) if workload_id else None
+        return self._local_for(binding) if binding else None
+
+    async def _refresh_bindings(self, token: str) -> None:
+        """A command can be quicker than the next tick after someone binds a server."""
+        try:
+            await self.app.bindings.refresh(
+                self.client, token, identity=self.store.load_identity()
+            )
+            await self._ensure_bound_locals()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("bindings refresh for a command failed: %s", exc)
 
     async def _execute_command(self, token: str, cmd: dict[str, Any]) -> None:
         command_id = str(cmd.get("id") or cmd.get("command_id") or "")
@@ -382,16 +444,16 @@ class ControlPlane:
             or payload.get("resource_id")
             or payload.get("server_id")
         )
-        if not resource_id:
-            wl = payload.get("workload_id") or cmd.get("workload_id")
-            if wl:
-                binding = self.app.bindings.binding_for_workload(str(wl))
-                if binding:
-                    resource_id = self.app.bindings.cloud_server_id(binding)
-        if resource_id:
-            mapped = self.app.servers.resolve_local_id(str(resource_id))
-            if mapped:
-                resource_id = mapped
+        needs_server = action.startswith("server.") and action not in SERVERLESS_ACTIONS
+        local_id = self._resolve_server(cmd, payload)
+        if local_id is None and needs_server:
+            await self._refresh_bindings(token)
+            local_id = self._resolve_server(cmd, payload)
+        if local_id is not None:
+            resource_id = local_id
+            if needs_server or action == "builds.provision":
+                # Handlers read these before resource_id.
+                payload = {**payload, "local_server_id": local_id, "server_id": local_id}
 
         await self.app.audit.record(
             actor_id=str(actor_id) if actor_id else None,
@@ -401,6 +463,18 @@ class ControlPlane:
         )
 
         try:
+            if local_id is None and needs_server:
+                workload_id = payload.get("workload_id") or cmd.get("workload_id")
+                asked = resource_id or (f"workload {workload_id}" if workload_id else "no id given")
+                error = (
+                    f"server not found on this agent ({asked}): "
+                    "bind it to this agent, then try again"
+                )
+                await self.client.report_command_result(
+                    token, command_id, success=False,
+                    result={"ok": False, "command": action, "data": {}, "error": error},
+                )
+                return
             if action in self._READ_ACTIONS:
                 cached = self._cached_read(action, str(resource_id) if resource_id else None, payload)
                 if cached is not None:
@@ -447,16 +521,41 @@ class ControlPlane:
                 self._note_cloud_error(report_exc)
                 logger.warning("Failed to report command result for %s", command_id)
 
+    def _local_for(self, binding: dict[str, Any]) -> str | None:
+        return self.app.bindings.local_id_for_binding(
+            binding, self.app.servers.resolve_local_id
+        )
+
     async def _sync_workloads(self, token: str, desired: list[Any]) -> None:
         reports: list[dict[str, Any]] = []
+        self._learn_locals(desired)
+        listed = {str(i.get("id") or "") for i in desired if isinstance(i, dict)}
+        for binding in self.app.bindings.active_bindings():
+            workload_id = str(binding.get("workload_id") or "")
+            local_id = self._local_for(binding)
+            if workload_id and workload_id not in listed and local_id:
+                status = await self.app.servers.status(local_id)
+                reports.append({
+                    "workload_id": workload_id,
+                    "local_server_id": local_id,
+                    "reported_state": status.state.value,
+                    "reported_meta": {"pid": status.pid, "name": status.name},
+                })
         for item in desired:
             if not isinstance(item, dict):
                 continue
-            local_id = item.get("local_server_id")
             workload_id = item.get("id")
-            if local_id and workload_id:
+            bound = self.app.bindings.binding_for_workload(str(workload_id or ""))
+            # The poll's id can be empty (bound after creation) or of a deleted server.
+            local_id = (self._local_for(bound) if bound else None) or item.get("local_server_id")
+            if bound and local_id and workload_id:
                 self.app.bindings.workload_local[str(workload_id)] = str(local_id)
             want = str(item.get("desired_state") or "stopped").lower()
+            # Binding a server creates its workload as "stopped" and starting it does not change
+            # that, so "stopped" is a request only when it was something else before.
+            stop_asked = self._desired_seen.get(str(workload_id), want) != want
+            self._desired_seen[str(workload_id)] = want
+            restarted = False
             reported = "unknown"
             meta: dict[str, Any] = {}
 
@@ -471,12 +570,13 @@ class ControlPlane:
                             reported = "running"
                         except Exception as exc:  # noqa: BLE001
                             meta["start_error"] = str(exc)
-                    elif want == "stopped" and status.state.value == "running":
+                    elif want == "stopped" and stop_asked and status.state.value == "running":
                         await self.app.servers.stop(str(local_id))
                         reported = "stopped"
                     elif want == "restart":
                         await self.app.servers.restart(str(local_id))
                         reported = "running"
+                        restarted = True
                 except KeyError:
                     reported = "missing"
                     meta["error"] = "local_server_id not found"
@@ -487,6 +587,8 @@ class ControlPlane:
                     "local_server_id": local_id,
                     "reported_state": reported,
                     "reported_meta": meta,
+                    # Settles the request to "running"; without it every poll restarts again.
+                    **({"ack_desired": True} if restarted else {}),
                 }
             )
 
@@ -703,7 +805,7 @@ class ControlPlane:
             cloud_id = self.app.bindings.cloud_server_id(binding)
             if not workload_id or not cloud_id:
                 continue
-            local_id = self.app.bindings.local_id_for_binding(binding, self.app.servers.resolve_local_id)
+            local_id = self._local_for(binding)
             if not local_id or not self.app.servers.is_process_running(local_id):
                 continue
 
@@ -802,11 +904,7 @@ class ControlPlane:
             workload_id = binding.get("workload_id")
             if not cloud_id:
                 continue
-            local_id = self.app.servers.resolve_local_id(str(cloud_id))
-            if not local_id:
-                local_id = str(
-                    binding.get("local_server_id") or binding.get("resource_id") or ""
-                ).strip() or None
+            local_id = self._local_for(binding)
             if not local_id:
                 continue
             if buf.pending_count(local_id) <= 0:

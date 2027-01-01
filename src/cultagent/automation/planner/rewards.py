@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import math
+import random
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -152,13 +153,18 @@ def rank_pool(
     owned: Mapping[str, int],
     max_stack: Mapping[str, int],
     player_tier: int,
+    seed: str = "",
 ) -> RankedPool:
-    """Pool sorted by need-aware utility (computed once per player and rarity cap)."""
+    """Pool sorted by need-aware utility (computed once per player and rarity cap).
+
+    ``seed`` varies the order a little, so missions do not all pay out the same item."""
+    vary = random.Random(seed)
+    taste = {i: vary.uniform(0.25, 1.0) for i in sorted(pool)} if seed else {}
 
     def utility(item_id: str) -> float:
         v = valuation.value(item_id)
         stack = max(int(max_stack.get(item_id) or 64), 1)
-        u = v / (1.0 + owned.get(item_id, 0) / stack)
+        u = v / (1.0 + owned.get(item_id, 0) / stack) * taste.get(item_id, 1.0)
         if owned.get(item_id, 0) == 0 and _next_tier_piece(item_id, player_tier):
             u *= NEXT_TIER_BONUS
         return u
@@ -176,6 +182,9 @@ def rank_pool(
 class RankedPool:
     entries: list[tuple[str, float, int, int]]  # item, value, max stack, rarity index
     min_value: float
+
+    def without(self, items: set[str]) -> RankedPool:
+        return RankedPool([e for e in self.entries if e[0] not in items], self.min_value)
 
 
 def select_bundle(

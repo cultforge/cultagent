@@ -34,9 +34,6 @@ def vanilla_valuation() -> Valuation:
 
 def synthetic_server(rng: random.Random, valuation: Valuation | None = None) -> ServerContext:
     valuation = valuation or vanilla_valuation()
-    recipe_types: dict[str, set[str]] = {}
-    for r in BUILTIN_RECIPES:
-        recipe_types.setdefault(r["out"], set()).add(r["type"])
     return ServerContext(
         valuation=valuation,
         difficulty=rng.choice(["peaceful", "easy", "normal", "hard"]),
@@ -45,7 +42,7 @@ def synthetic_server(rng: random.Random, valuation: Valuation | None = None) -> 
         beta=rng.uniform(0.5, 8.0),
         daily_cap=rng.choice([64.0, 200.0, 1000.0, 5000.0]),
         available=None,
-        recipe_types=recipe_types,
+        recipes=BUILTIN_RECIPES,
         max_stack={},
     )
 

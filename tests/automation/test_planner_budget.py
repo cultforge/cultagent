@@ -13,11 +13,12 @@ from cultagent.automation.planner.engine import D_FEATURES, Decision, decide
 from cultagent.automation.planner.generator import MAX_CANDIDATES, generate
 from cultagent.automation.planner.policy import LinUCB
 from cultagent.automation.planner.simulate import random_player, synthetic_server
+from cultagent.automation.planner.valuation import compute_valuation
 
 
 def _big_player(rng, server):
     player = random_player(rng, server)
-    player.tier = 5
+    player.tier = 4
     player.dims_visited = {"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"}
     player.recent_families = []
     player.issued_today = 0.0
@@ -30,7 +31,11 @@ def _big_player(rng, server):
 
 def test_100_players_x_200_candidates_within_cpu_budget() -> None:
     rng = random.Random(21)
-    server = synthetic_server(rng)
+    # Enough modded ores that every player fills the candidate list.
+    ores = [f"mod:raw_ore{i}" for i in range(100)]
+    tagged = {ore: {"tags": ["forge:raw_materials"]} for ore in ores}
+    server = synthetic_server(rng, compute_valuation(tagged, []))
+    server.extra_gatherable = ores
     server.daily_cap = 1e9
     server.difficulty = "normal"
     server.hardcore = False

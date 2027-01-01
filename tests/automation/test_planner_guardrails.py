@@ -12,7 +12,6 @@ from cultagent.automation.planner.engine import D_FEATURES, Decision, NoDecision
 from cultagent.automation.planner.generator import (
     BAND_HIGH,
     BAND_LOW,
-    dimension_reachable,
     objective_feasible,
 )
 from cultagent.automation.planner.policy import LinUCB
@@ -59,7 +58,8 @@ def _violations(decision: Decision, player, server) -> list[str]:
         out.append("unobtainable")
     if c.template in ("gather", "mine", "craft", "smelt") and c.obj_tier > player.tier + 1:
         out.append("objective_tier")
-    if not dimension_reachable(c.dimension, player):
+    # "Enter the Nether" is the one mission about a place the player has not been.
+    if c.template != "dimension" and c.dimension not in {None, *player.dims_visited}:
         out.append("dimension")
     if c.family_key in player.recent_families[-3:]:
         out.append("repeat_family")

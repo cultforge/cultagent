@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 K_PSEUDO_MINUTES = 30.0
@@ -160,6 +161,7 @@ ADVANCEMENT_TIER = {
 DIMENSION_TIER = {"minecraft:the_nether": 2, "minecraft:the_end": 4}
 
 
+@lru_cache(maxsize=65536)
 def gear_tier(item_id: str) -> int | None:
     path = item_id.split(":", 1)[-1]
     if not path.endswith(_GEAR_SUFFIXES):

@@ -41,6 +41,11 @@ SEED_VALUES: dict[str, float] = {
     "minecraft:ancient_debris": 4096,
     "minecraft:obsidian": 64,
     "minecraft:flint": 3,
+    "minecraft:andesite": 1,
+    "minecraft:diorite": 1,
+    "minecraft:granite": 1,
+    "minecraft:kelp": 1,
+    "minecraft:bamboo": 1,
     "minecraft:clay_ball": 3,
     "minecraft:wheat": 3,
     "minecraft:sugar_cane": 3,
@@ -74,6 +79,14 @@ SEED_VALUES: dict[str, float] = {
     "minecraft:experience_bottle": 64,
     "minecraft:name_tag": 256,
     "minecraft:saddle": 256,
+}
+
+#: Seed per item tag for modded raw materials; without one every item made from them is unpriced.
+TAG_SEED_VALUES: dict[str, float] = {
+    "forge:raw_materials": 32,
+    "c:raw_materials": 32,
+    "forge:gems": 128,
+    "c:gems": 128,
 }
 
 #: Built-in recipes (catalog format) used when the mod has not exported a catalog yet, and
@@ -188,6 +201,8 @@ BUILTIN_RECIPES: list[dict[str, Any]] = [
 
 #: Process cost added per recipe type (fuel, time). Unknown types: 0.5.
 PROCESS_COST: dict[str, float] = {
+    "minecraft:crafting": 0.0,  # the type name the bridge sends
+    "minecraft:smithing": 2.0,
     "minecraft:crafting_shaped": 0.0,
     "minecraft:crafting_shapeless": 0.0,
     "minecraft:smelting": 1.0,
@@ -199,31 +214,36 @@ PROCESS_COST: dict[str, float] = {
 }
 DEFAULT_PROCESS_COST = 0.5
 
-#: Explicit progression tier of vanilla items (0 wood, 1 stone, 2 iron, 3 diamond,
+#: Explicit progression tier of vanilla items: the tool tier needed to get them (0 wood, 1 stone, 2 iron, 3 diamond,
 #: 4 netherite, 5 end-game). Other items derive a tier from their value.
 ITEM_TIER: dict[str, int] = {
     "minecraft:cobblestone": 0,
     "minecraft:dirt": 0,
     "minecraft:sand": 0,
     "minecraft:gravel": 0,
-    "minecraft:coal": 1,
+    "minecraft:coal": 0,
     "minecraft:raw_copper": 1,
     "minecraft:raw_iron": 1,
     "minecraft:iron_ingot": 2,
     "minecraft:raw_gold": 2,
+    "minecraft:sugar_cane": 0,
+    "minecraft:string": 0,
+    "minecraft:bone": 0,
+    "minecraft:leather": 0,
+    "minecraft:gunpowder": 0,
     "minecraft:gold_ingot": 2,
     "minecraft:redstone": 2,
     "minecraft:lapis_lazuli": 2,
     "minecraft:diamond": 2,
     "minecraft:emerald": 2,
     "minecraft:obsidian": 3,
-    "minecraft:netherrack": 3,
-    "minecraft:quartz": 3,
-    "minecraft:glowstone_dust": 3,
-    "minecraft:blaze_rod": 3,
-    "minecraft:nether_wart": 3,
-    "minecraft:ghast_tear": 3,
-    "minecraft:ancient_debris": 4,
+    "minecraft:netherrack": 2,
+    "minecraft:quartz": 2,
+    "minecraft:glowstone_dust": 2,
+    "minecraft:blaze_rod": 2,
+    "minecraft:nether_wart": 2,
+    "minecraft:ghast_tear": 2,
+    "minecraft:ancient_debris": 3,
     "minecraft:netherite_scrap": 4,
     "minecraft:netherite_ingot": 4,
     "minecraft:end_stone": 5,
@@ -254,11 +274,46 @@ GATHERABLE: tuple[str, ...] = (
     "minecraft:diamond", "minecraft:flint", "minecraft:clay_ball", "minecraft:wheat",
     "minecraft:sugar_cane", "minecraft:string", "minecraft:bone", "minecraft:gunpowder",
     "minecraft:leather", "minecraft:feather", "minecraft:egg", "minecraft:pumpkin",
-    "minecraft:netherrack", "minecraft:quartz", "minecraft:glowstone_dust",
+    "minecraft:quartz", "minecraft:glowstone_dust",
     "minecraft:nether_wart", "minecraft:ender_pearl", "minecraft:obsidian",
     "minecraft:slime_ball", "minecraft:end_stone", "minecraft:chorus_fruit",
     "minecraft:amethyst_shard",
 )
+
+#: Recipes the bridge can only show one step of: taken at face value a Create precision
+#: mechanism costs one golden sheet, so items made this way stay unpriced.
+PARTIAL_RECIPE_TYPES = frozenset({"create:sequenced_assembly"})
+
+#: Nobody wants these as a reward.
+JUNK = frozenset(
+    f"minecraft:{i}" for i in ("rotten_flesh", "spider_eye", "chorus_fruit", "netherrack",
+                               "end_stone", "dirt", "gravel")
+)
+
+#: Found in loot only, so nothing that needs them is a fair objective.
+LOOT_ONLY = frozenset({"minecraft:name_tag", "minecraft:saddle", "minecraft:experience_bottle"})
+
+#: Dropped by hostile mobs, which do not spawn on peaceful.
+HOSTILE_DROPS = frozenset(
+    f"minecraft:{i}" for i in ("string", "bone", "gunpowder", "ender_pearl", "slime_ball",
+                               "blaze_rod", "ghast_tear", "rotten_flesh", "spider_eye")
+)
+
+#: Vanilla things worth making for their own sake -> the most one mission may ask for.
+CRAFT_GOALS: dict[str, int] = {
+    "minecraft:torch": 64, "minecraft:arrow": 64, "minecraft:bread": 32,
+    "minecraft:cooked_beef": 32, "minecraft:cooked_porkchop": 32, "minecraft:cooked_chicken": 32,
+    "minecraft:cooked_mutton": 32, "minecraft:baked_potato": 32, "minecraft:golden_carrot": 16,
+    "minecraft:pumpkin_pie": 16,
+    "minecraft:golden_apple": 4, "minecraft:iron_ingot": 64, "minecraft:gold_ingot": 32,
+    "minecraft:copper_ingot": 64, "minecraft:glass": 64, "minecraft:stone": 64,
+    "minecraft:charcoal": 32, "minecraft:book": 16, "minecraft:bookshelf": 15,
+    "minecraft:ladder": 32, "minecraft:rail": 64, "minecraft:lantern": 16,
+    "minecraft:chest": 4, "minecraft:furnace": 2, "minecraft:crafting_table": 1,
+    "minecraft:shield": 1, "minecraft:bucket": 2, "minecraft:bow": 1, "minecraft:anvil": 1,
+    "minecraft:hopper": 4, "minecraft:enchanting_table": 1, "minecraft:brewing_stand": 1,
+    "minecraft:blast_furnace": 1, "minecraft:smoker": 1, "minecraft:ender_chest": 1,
+}
 
 #: "mine N" objectives (event block_broken): block -> item whose value it carries.
 MINEABLE: dict[str, str] = {
@@ -312,6 +367,59 @@ PRIOR_RATE: dict[str, float] = {
     "block_broken:minecraft:diamond_ore": 0.05,
     "entity_killed:minecraft:zombie": 0.6,
     "entity_killed:minecraft:skeleton": 0.5,
+    "item_collected:minecraft:raw_copper": 1.5,
+    "item_collected:minecraft:raw_gold": 0.3,
+    "item_collected:minecraft:redstone": 1.5,
+    "item_collected:minecraft:lapis_lazuli": 0.5,
+    "item_collected:minecraft:obsidian": 0.5,
+    "item_collected:minecraft:birch_log": 3.0,
+    "item_collected:minecraft:spruce_log": 3.0,
+    "item_collected:minecraft:flint": 0.8,
+    "item_collected:minecraft:clay_ball": 3.0,
+    "item_collected:minecraft:wheat": 3.0,
+    "item_collected:minecraft:sugar_cane": 2.0,
+    "item_collected:minecraft:string": 0.5,
+    "item_collected:minecraft:bone": 0.6,
+    "item_collected:minecraft:gunpowder": 0.3,
+    "item_collected:minecraft:leather": 0.5,
+    "item_collected:minecraft:feather": 0.8,
+    "item_collected:minecraft:egg": 0.3,
+    "item_collected:minecraft:pumpkin": 1.0,
+    "item_collected:minecraft:quartz": 1.5,
+    "item_collected:minecraft:glowstone_dust": 1.5,
+    "item_collected:minecraft:nether_wart": 1.0,
+    "item_collected:minecraft:ender_pearl": 0.2,
+    "item_collected:minecraft:slime_ball": 0.3,
+    "item_collected:minecraft:blaze_rod": 0.3,
+    "item_collected:minecraft:ghast_tear": 0.04,
+    "item_collected:minecraft:chorus_fruit": 2.0,
+    "item_collected:minecraft:amethyst_shard": 1.0,
+    "item_collected:minecraft:ancient_debris": 0.03,
+    "block_broken:minecraft:coal_ore": 1.5,
+    "block_broken:minecraft:copper_ore": 0.5,
+    "block_broken:minecraft:deepslate_iron_ore": 0.5,
+    "block_broken:minecraft:gold_ore": 0.3,
+    "block_broken:minecraft:redstone_ore": 0.35,
+    "block_broken:minecraft:lapis_ore": 0.08,
+    "block_broken:minecraft:deepslate_diamond_ore": 0.05,
+    "block_broken:minecraft:oak_log": 3.0,
+    "block_broken:minecraft:nether_quartz_ore": 1.0,
+    "block_broken:minecraft:ancient_debris": 0.03,
+    "block_broken:minecraft:obsidian": 0.5,
+    "block_broken:minecraft:end_stone": 8.0,
+    "entity_killed:minecraft:spider": 0.4,
+    "entity_killed:minecraft:creeper": 0.3,
+    "entity_killed:minecraft:drowned": 0.15,
+    "entity_killed:minecraft:witch": 0.04,
+    "entity_killed:minecraft:enderman": 0.2,
+    "entity_killed:minecraft:blaze": 0.4,
+    "entity_killed:minecraft:wither_skeleton": 0.2,
+    "entity_killed:minecraft:ghast": 0.1,
+    "entity_killed:minecraft:shulker": 0.3,
+    "entity_killed:minecraft:cow": 0.5,
+    "entity_killed:minecraft:sheep": 0.5,
+    "entity_killed:minecraft:pig": 0.5,
+    "entity_killed:minecraft:chicken": 0.5,
     "xp_gained": 6.0,
 }
 

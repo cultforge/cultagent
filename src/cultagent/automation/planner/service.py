@@ -28,7 +28,12 @@ from cultagent.automation.planner.effort import (
     update_comfort,
 )
 from cultagent.automation.planner.engine import D_FEATURES, Decision, NoDecision, decide
-from cultagent.automation.planner.generator import PlayerContext, ServerContext
+from cultagent.automation.planner.generator import (
+    FAMILY_MEMORY,
+    PlayerContext,
+    ServerContext,
+    craft_table,
+)
 from cultagent.automation.planner.policy import LinUCB
 from cultagent.automation.planner.rewards import (
     DEFAULT_BETA,
@@ -586,18 +591,17 @@ def _load_server_context(
         for r in conn.execute("SELECT item_id, max_stack, tags_json FROM catalog_item")
     }
     available = set(catalog) if catalog else None
-    recipe_types: dict[str, set[str]] = {}
-    rows = conn.execute("SELECT output, type FROM catalog_recipe").fetchall()
-    for out, rtype in [*rows, *((r["out"], r["type"]) for r in BUILTIN_RECIPES)]:
-        if available is not None and out not in available:
-            continue
-        recipe_types.setdefault(str(out), set()).add(str(rtype))
+    peaceful = difficulty == "peaceful"
+    recipes = [] if peaceful in valuation.craft_tables else [
+        {"type": r[0], "out": r[1], "count": r[2], "in": json.loads(r[3] or "[]")}
+        for r in conn.execute("SELECT type, output, count, inputs_json FROM catalog_recipe")
+    ]
     extra_gatherable = sorted(
         item for item, (_stack, tags) in catalog.items()
         if any(str(t).lstrip("#").startswith(GATHER_TAG_PREFIXES) for t in tags)
     )
     eco = _economy(conn)
-    return ServerContext(
+    ctx = ServerContext(
         valuation=valuation,
         difficulty=difficulty,
         hardcore=hardcore,
@@ -605,13 +609,15 @@ def _load_server_context(
         beta=beta,
         daily_cap=daily_cap(active_worths),
         available=available,
-        recipe_types=recipe_types,
+        recipes=recipes or BUILTIN_RECIPES,
         max_stack={k: v[0] for k, v in catalog.items()},
         allowlist=eco["allow"],
         extra_deny=eco["deny"],
         allow_fallback=eco["allow_fallback"],
         extra_gatherable=extra_gatherable,
     )
+    craft_table(ctx)  # slow for a big modpack, so here on the store thread and not in decide()
+    return ctx
 
 
 def _merge_stats(metrics: dict[str, float], snapshot: dict[str, Any]) -> float:
@@ -683,7 +689,7 @@ def _load_player(
     offers_today = 0
     for ctx_json, reward, resolved_at, created_at in decisions:
         ctx = json.loads(ctx_json)
-        if len(recent_families) < 3:
+        if len(recent_families) < FAMILY_MEMORY:
             recent_families.append(str(ctx.get("family_key")))
         if resolved_at is not None and reward is not None:
             resolved += 1

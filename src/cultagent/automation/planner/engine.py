@@ -22,6 +22,9 @@ from cultagent.automation.planner.generator import (
     ServerContext,
     describe,
     generate,
+    related_items,
+    reward_stacks,
+    useful_to,
 )
 from cultagent.automation.planner.policy import LinUCB, choose
 from cultagent.automation.planner.rewards import (
@@ -196,12 +199,13 @@ def decide(
     for i in order:
         c, budget, cap, wh, phi = scored[i]
         if cap not in ranked_pools:
-            pool = server.pool_for(player.tier, cap)
+            pool = [i for i in server.pool_for(player.tier, cap) if useful_to(i, player, server)]
             ranked_pools[cap] = rank_pool(
-                server.valuation, pool, owned=player.owned, max_stack=server.max_stack,
-                player_tier=player.tier,
+                server.valuation, pool, owned=player.owned, max_stack=reward_stacks(server),
+                player_tier=player.tier, seed=f"{player.uuid}:{c.family_key}",
             )
-        bundle = select_bundle(ranked_pools[cap], budget, remaining_daily=remaining)
+        bundle = select_bundle(ranked_pools[cap].without(related_items(c, server)), budget,
+                               remaining_daily=remaining)
         if not bundle.empty:
             chosen = (c, bundle, budget, cap, wh, phi)
             break

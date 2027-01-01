@@ -29,12 +29,15 @@ from cultagent.automation.planner.base_values import (
     BUILTIN_RECIPES,
     DEFAULT_PROCESS_COST,
     ITEM_TIER,
+    PARTIAL_RECIPE_TYPES,
     PROCESS_COST,
     SEED_VALUES,
+    TAG_SEED_VALUES,
 )
 from cultagent.automation.planner.denylist import is_denied
 
 MU = 0.05
+RULES_VERSION = 2  # raise when seeds or relaxation change, so cached valuations are redone
 MAX_PASSES = 50
 RARITY_TIERS: tuple[str, ...] = ("common", "uncommon", "rare", "epic", "legendary")
 FORGE_RARITY_TIER = {"common": 0, "uncommon": 1, "rare": 2, "epic": 3}
@@ -72,6 +75,8 @@ class Valuation:
     modset_hash: str = ""
     passes: int = 0
     _tiers: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
+    #: generator.craft_table results; they live as long as the modset does.
+    craft_tables: dict[bool, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def value(self, item_id: str) -> float:
         iv = self.values.get(item_id)
@@ -114,7 +119,11 @@ def item_tier(item_id: str, value: float) -> int:
 
 def modset_hash(catalog_hashes: Mapping[str, Any] | None, overrides: Mapping[str, float]) -> str:
     raw = json.dumps(
-        {"catalog": dict(catalog_hashes or {}), "overrides": dict(sorted(overrides.items()))},
+        {
+            "rules": RULES_VERSION,
+            "catalog": dict(catalog_hashes or {}),
+            "overrides": dict(sorted(overrides.items())),
+        },
         sort_keys=True,
     )
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
@@ -248,11 +257,14 @@ def valuation_steps(
     seeds = dict(SEED_VALUES if seeds is None else seeds)
     overrides = {k: float(v) for k, v in (overrides or {}).items() if float(v) >= 0}
     collect_rates = dict(collect_rates or {})
-    all_recipes = list(recipes)
+    all_recipes = [r for r in recipes if r.get("type") not in PARTIAL_RECIPE_TYPES]
     if include_builtin_recipes:
         known = {str(r.get("out")) for r in all_recipes}
         all_recipes.extend(r for r in BUILTIN_RECIPES if r["out"] not in known)
     tags = tag_index(catalog_items)
+    for tag, value in TAG_SEED_VALUES.items():
+        for item_id in tags.get(tag, ()):
+            seeds.setdefault(item_id, value)
 
     values: dict[str, float] = dict(seeds)
     method: dict[str, str] = dict.fromkeys(seeds, "seed")
@@ -284,7 +296,10 @@ def valuation_steps(
         values[item_id] = value
         method[item_id] = "override"
 
-    thresholds = _thresholds(v for k, v in values.items() if not is_denied(k))
+    # Fallback values are guesses; counting hundreds of them as 4 made redstone look rare.
+    thresholds = _thresholds(
+        v for k, v in values.items() if method[k] != "fallback" and not is_denied(k)
+    )
     out: dict[str, ItemValue] = {}
     for item_id, value in values.items():
         forge = FORGE_RARITY_TIER.get(
